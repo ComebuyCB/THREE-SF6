@@ -47,6 +47,8 @@ class FighterViewer {
       el: '#stage',
       characters: [
         { name: 'Zhao Tiechun', url: `${MODEL_DIR}/characters/meshy.glb`, brightness: 1.35, smile: { corners: [[-0.034, 1.556], [0.034, 1.556]], radius: 0.014, lift: 0.007, outward: 0.003, back: 0.002, minZ: 0.05 } },
+        // Meshy2：AccuRIG 綁骨架，用 FbxToGlb 的 convert_accurig.py 轉檔（骨頭改成 mixamorig 名稱、0_T-Pose 設成靜止姿勢、減面到 20%，手指有拇指、食指、中指、小指）
+        { name: 'Ming Wenjun', url: `${MODEL_DIR}/characters/meshy2.glb` },
         { name: 'Erika', url: `${MODEL_DIR}/characters/erika.glb` },
         { name: 'Remy', url: `${MODEL_DIR}/characters/remy.glb` },
         { name: 'Bladman', url: `${MODEL_DIR}/characters/bladman.glb` },
@@ -144,6 +146,7 @@ class FighterViewer {
       //   place = '室外'（預設，影子跟著太陽、月亮）| '室內'（影子固定從上方照，不受時間天氣影響）
       //   emissive = { 材質名稱（包含即可）: 顏色 } 這些材質自己發光（例如天花板的燈片）
       //   view = { far, fogNear, fogFar } 這個場景看多遠（公尺）：鏡頭最遠畫到哪、地平線霧的範圍；沒填 = 預設（很大的戶外地圖才需要）
+      //   cameraCollision = true：切到這個場景時強制打開鏡頭避開物體（窄隧道，鏡頭在牆外），離開時回到原本的設定
       scenes: {
         無: { model: null, halfWidth: 5 },
         庭院: { model: `${MODEL_DIR}/background/courtyard.glb`, ground: [0.0252, -0.0414, 0.6321], transform: { x: -0.3, y: -0.03, z: 4, rotation: 0, scale: 0.9 } },
@@ -173,6 +176,13 @@ class FighterViewer {
         Kane後室: { model: `${MODEL_DIR}/background/backrooms_kane_pixels_map_asinc.glb`, ground: [0, 0, -0.19], transform: { x: 0, y: 0, z: 21.45, rotation: 0, scale: 0.55 }, place: '室內', view: { far: 200, fogNear: 40, fogFar: 180 }, emissive: { LIGHTZZZ: 0xfff6dc } },
         // 雷尼爾山賽道（1.4 × 2.4 公里，比例 1:1）：模型裡 (150, -407) 加油站前的路口轉 45 度移到場地中心，背景是加油站；地圖很大，看遠一點
         雷尼爾山: { model: `${MODEL_DIR}/background/gt_racing_2_-_mount_rainier.glb`, ground: [0, 0, 24.45], transform: { x: 181.7, y: 0, z: 393.9, rotation: 45, scale: 1 }, view: { far: 2500, fogNear: 150, fogFar: 1600 } },
+        // 舊地鐵隧道：一整圈環狀隧道，原檔淨空只有寬 1.25、高 1.27 公尺，放大 3 倍（約寬 3.75、高 3.8 公尺）
+        // 模型裡 z = -6.875 那段沿 x 的直線（約 18 公尺 × 3 倍）移到場地中心，沿隧道打；正後方 x = 0 有岔出去的通道當背景
+        // 鏡頭在隧道牆外面，一定要開鏡頭避開物體
+        // 程式生成城市（約 265 × 255 公尺，比例 1:1，大樓高到 100 公尺）：模型裡 (-35, 58.5) 東西向大馬路（寬約 10 公尺）的中間移到場地中心
+        // 沿馬路打，左右 7.5 公尺內沒有障礙物，背後約 15 公尺是一排建築；街道很長、大樓很高，看遠一點
+        城市: { model: `${MODEL_DIR}/background/procedural_city_5.glb`, transform: { x: 35, y: 0, z: -58.5, rotation: 0, scale: 1 }, view: { far: 400, fogNear: 60, fogFar: 350 } },
+        地鐵隧道: { model: `${MODEL_DIR}/background/old_metro_tunnel_free.glb`, ground: [0, 0, 0.408], transform: { x: 0, y: 0, z: 14, rotation: 0, scale: 2 }, place: '室內', cameraCollision: true },
       },
       // 天空（GUI 可切換）：procedural = 程式畫的動態天空（skyDome.js）；其餘是 2:1 全景圖，當作無限遠的背景，3D 場景沒擋住的地方看得到
       skies: {
@@ -954,8 +964,20 @@ class FighterViewer {
     Object.assign(this.params, { envOffsetX: x, envOffsetY: y, envOffsetZ: z, envRotation: rotation, envScale: scale })
     this.stageMaxHalfWidth = entry.halfWidth ?? this.defaultHalfWidth
     this._applySceneView(entry.view)
+    this._applySceneCameraCollision(entry.cameraCollision)
     this.activeProp = null
     return this.environment.setScene(name) // 場景模型換好（沒有模型 / 失敗 / 中途又換 = null）
+  }
+
+  /** 場景要求的鏡頭避開物體：進入時強制打開並記下原本的設定，切到不要求的場景時還原 */
+  _applySceneCameraCollision(isForced) {
+    if (isForced) {
+      this.cameraCollisionBeforeScene ??= this.params.cameraCollision
+      this._setCameraCollision(true)
+    } else if (this.cameraCollisionBeforeScene != null) {
+      this._setCameraCollision(this.cameraCollisionBeforeScene)
+      this.cameraCollisionBeforeScene = null
+    }
   }
 
   /** 場景看多遠：鏡頭最遠畫到哪、地平線霧的範圍（GUI 的霧也換成這個場景的值）；沒填的用預設 */
@@ -1204,6 +1226,22 @@ class FighterViewer {
   _applyEnvTransform() {
     const { envRotation, envOffsetX, envOffsetY, envOffsetZ, envScale } = this.params
     this.environment.setTransform({ rotation: envRotation, x: envOffsetX, y: envOffsetY, z: envOffsetZ, scale: envScale })
+  }
+
+  /**
+   * GUI 轉動場景：繞場地中心（世界原點，格鬥模式人物站的地方）轉，人物在模型裡站的位置不變、只換方向
+   * 模型本身繞自己的原點轉，所以位移（X / Z）也要跟著轉同樣的角度；鏡頭一直在打鬥線正前方，看到的就是轉過的場景正面
+   */
+  _rotateEnvAroundStage() {
+    const delta = THREE.MathUtils.degToRad(this.params.envRotation - this.environment.transform.rotation)
+    const { envOffsetX: x, envOffsetZ: z } = this.params
+    const cos = Math.cos(delta)
+    const sin = Math.sin(delta)
+    // 跟 three.js 繞 y 軸轉的方向一致：x' = x·cos + z·sin、z' = -x·sin + z·cos
+    // 不四捨五入：拖滑桿每一度都會轉一次，捨入誤差會累積，場地中心慢慢偏掉
+    this.params.envOffsetX = x * cos + z * sin
+    this.params.envOffsetZ = -x * sin + z * cos
+    this._applyEnvTransform()
   }
 
   /**
@@ -1485,10 +1523,10 @@ class FighterViewer {
     darkFolder.add(this.params, 'darkFogSky', 0, 1, 0.05).name('天空變暗').onChange(applyDark)
     darkFolder.addColor(this.params, 'darkFogColor').name('顏色').onChange(applyDark)
 
-    const sceneFolder = gui.addFolder('場景（3D 模組）').close()
+    const sceneFolder = gui.addFolder('場景（3D 模組）')
     sceneFolder.add(this.params, 'scene', Object.keys(this.scenes)).name('3D 場景').listen().onChange(v => this.setScene(v))
     sceneFolder.add(this.params, 'place', ['室外', '室內']).name('室內 / 室外（影子）').listen().onChange(v => this._setPlace(v))
-    sceneFolder.add(this.params, 'envRotation', 0, 360, 1).name('轉動（度）').listen().onChange(() => this._applyEnvTransform()).onFinishChange(() => this._applyStageWidth())
+    sceneFolder.add(this.params, 'envRotation', 0, 360, 1).name('轉動（度）').listen().onChange(() => this._rotateEnvAroundStage()).onFinishChange(() => this._applyStageWidth())
     sceneFolder.add(this.params, 'envOffsetX', -20, 20, 0.1).name('左右 X（m）').listen().onChange(() => this._applyEnvTransform()).onFinishChange(() => this._applyStageWidth())
     sceneFolder.add(this.params, 'envOffsetY', -0.5, 0.5, 0.01).name('高度 Y（m）').listen().onChange(() => this._applyEnvTransform()).onFinishChange(() => this._applyStageWidth())
     sceneFolder.add(this.params, 'envOffsetZ', -20, 20, 0.1).name('前後 Z（m）').listen().onChange(() => this._applyEnvTransform()).onFinishChange(() => this._applyStageWidth())
