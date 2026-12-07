@@ -18,6 +18,7 @@ import { MoveList } from './games/fighting/moveList.js'
 import { MotionInput } from './games/fighting/motionInput.js'
 import { Roguelike } from './games/fighting/roguelike.js'
 import { WEATHERS } from './engine/world/atmosphere.js'
+import { Navigation } from './engine/world/navigation.js'
 import { GameCore } from './engine/core/gameCore.js'
 import { OrbitCamera } from './engine/camera/orbitCamera.js'
 import { PointerLook } from './engine/input/pointerLook.js'
@@ -147,9 +148,18 @@ class FighterViewer {
       //   emissive = { 材質名稱（包含即可）: 顏色 } 這些材質自己發光（例如天花板的燈片）
       //   view = { far, fogNear, fogFar } 這個場景看多遠（公尺）：鏡頭最遠畫到哪、地平線霧的範圍；沒填 = 預設（很大的戶外地圖才需要）
       //   cameraCollision = true：切到這個場景時強制打開鏡頭避開物體（窄隧道，鏡頭在牆外），離開時回到原本的設定
+      //   patrol = AI 導航的 A、B 點 [[x, y, z], [x, y, z]]（世界座標，y = 地板高度，多層樓時用來分辨哪一層）：切到這個場景時填進 GUI「AI 導航」
       scenes: {
         無: { model: null, halfWidth: 5 },
-        庭院: { model: `${MODEL_DIR}/background/courtyard.glb`, ground: [0.0252, -0.0414, 0.6321], transform: { x: -0.3, y: -0.03, z: 4, rotation: 0, scale: 0.9 } },
+        // 建築學校（約 56 × 39 公尺的兩層樓建築，天花板約 3 公尺）：模型沿 z 方向有 1.8 度的傾斜（一樓地面 y = 0.0322·z + 0.004）
+        // 模型外圍沒有地面，只能在建築物裡面打：模型裡 (14.5, -23) 北側那間教室（左右約 8 公尺、前後約 3 公尺）移到場地中心
+        // 房間很淺，鏡頭在牆外，一定要開鏡頭避開物體
+        // 巡邏：場地中心（一樓教室）↔ 二樓走廊（模型裡 (30, -12)，走模型裡 (10, -5) 附近的樓梯上去）
+        建築學校: {
+          model: `${MODEL_DIR}/background/construction_school.glb`, ground: [0, 0.0322, 0.004], transform: { x: -14.5, y: 0, z: 23, rotation: 0, scale: 1 },
+          halfWidth: 4, place: '室內', cameraCollision: true,
+          patrol: [[0, 0, 0], [15.5, 3, 11]],
+        },
         // 模型中央是房子與門口台階：往後移，人物站在房子前的空地，房子當背景
         閥門房: {
           model: `${MODEL_DIR}/background/bayard_station_valve_house.glb`, ground: [0.0013, -0.0167, 9.416], transform: { x: 1.5, y: -0.05, z: -8.1, rotation: 0, scale: 0.9 },
@@ -174,8 +184,6 @@ class FighterViewer {
         },
         // Kane 後室（kane pixels）：原檔天花板 5.4 公尺，縮到 0.55 倍（約 3 公尺）；模型裡 (0, -39) 有燈的走道移到場地中心，打鬥線到鏡頭之間沒有牆
         Kane後室: { model: `${MODEL_DIR}/background/backrooms_kane_pixels_map_asinc.glb`, ground: [0, 0, -0.19], transform: { x: 0, y: 0, z: 21.45, rotation: 0, scale: 0.55 }, place: '室內', view: { far: 200, fogNear: 40, fogFar: 180 }, emissive: { LIGHTZZZ: 0xfff6dc } },
-        // 雷尼爾山賽道（1.4 × 2.4 公里，比例 1:1）：模型裡 (150, -407) 加油站前的路口轉 45 度移到場地中心，背景是加油站；地圖很大，看遠一點
-        雷尼爾山: { model: `${MODEL_DIR}/background/gt_racing_2_-_mount_rainier.glb`, ground: [0, 0, 24.45], transform: { x: 181.7, y: 0, z: 393.9, rotation: 45, scale: 1 }, view: { far: 2500, fogNear: 150, fogFar: 1600 } },
         // 舊地鐵隧道：一整圈環狀隧道，原檔淨空只有寬 1.25、高 1.27 公尺，放大 3 倍（約寬 3.75、高 3.8 公尺）
         // 模型裡 z = -6.875 那段沿 x 的直線（約 18 公尺 × 3 倍）移到場地中心，沿隧道打；正後方 x = 0 有岔出去的通道當背景
         // 鏡頭在隧道牆外面，一定要開鏡頭避開物體
@@ -431,7 +439,12 @@ class FighterViewer {
       showInputs: true, // P1 按鍵紀錄顯示（I）
       showFrameMeter: true, // 幀數表 + 連段傷害顯示（P）
       place: '室外', // 室內 / 室外（換場景時照場景設定的 place）
+      navSlot: 'p2', // AI 導航：誰走（GUI「AI 導航」）
+      navPatrol: false, // AI 導航：在 A、B 之間巡邏
+      showNav: false, // AI 導航：顯示可走的範圍與路徑
     }
+    // AI 導航的 A、B 點（世界座標；換場景時換成場景設定的 patrol）
+    this.navPoints = { a: { x: 0, y: 0, z: 0 }, b: { x: 0, y: 0, z: 0 } }
 
     // 5. init
     this.init()
@@ -942,6 +955,82 @@ class FighterViewer {
     this.atmosphere?.apply() // 全景圖也跟著晝夜變暗
   }
 
+  /**
+   * AI 導航（GUI）：navSlot 的人走最短路徑到 navPoints 的 keys（依序）；isPatrol = 一直來回
+   * 不在自由模式就先進去，那個人沒開 AI 就打開（導航只有 AI 操作時會走）；第一次用時生成導航網格（畫面會停一下）
+   */
+  async _startNav(keys, isPatrol = false) {
+    if (!this.p1 || !this.p2 || this.returning) return
+    const slot = this.params.navSlot
+    this._stopNav()
+    this.params.navPatrol = isPatrol
+    if (!this.freeMode.isActive) this.toggleFreeMode()
+    if (!this.params[`${slot}AI`]) this._toggleAI(slot)
+    const isBuilt = await this._buildNav()
+    if (!isBuilt || !this.freeMode.isActive) {
+      this.params.navPatrol = false
+      return
+    }
+    const targets = keys.map(key => new THREE.Vector3(this.navPoints[key].x, this.navPoints[key].y, this.navPoints[key].z))
+    this.freeMode.navigateTo(slot, targets, { isPatrol })
+  }
+
+  /** 停止導航（兩個人都停）、取消巡邏 */
+  _stopNav() {
+    this.params.navPatrol = false
+    this.freeMode?.stopNav('p1')
+    this.freeMode?.stopNav('p2')
+  }
+
+  /** 換場景：停止導航、丟掉舊的導航網格，A、B 點換成場景設定的 patrol（沒填就保留） */
+  _resetNav(patrol) {
+    this._stopNav()
+    this.navigation?.clear()
+    if (!patrol) return
+    ;['a', 'b'].forEach((key, i) => {
+      const [x = 0, y = 0, z = 0] = patrol[i] ?? patrol[0]
+      Object.assign(this.navPoints[key], { x, y, z })
+    })
+  }
+
+  /** A / B 點設成選的人（navSlot）現在腳底的位置 */
+  _setNavPointFromFighter(key) {
+    const fighter = this[this.params.navSlot]
+    if (!fighter) return
+    const round = v => Math.round(v * 100) / 100
+    const { x, y, z } = fighter.model.position
+    Object.assign(this.navPoints[key], { x: round(x), y: round(y), z: round(z) })
+  }
+
+  /**
+   * 生成目前場景的導航網格（場景模型 + 實心的物件，世界座標）；同一個場景、擺放已經生成過就直接用
+   * 沒有場景模型：不用導航網格（直線走過去）
+   */
+  async _buildNav() {
+    const model = this.envModel
+    if (!model) {
+      this.navigation.clear()
+      return true
+    }
+    const { scene, envRotation, envOffsetX, envOffsetY, envOffsetZ, envScale } = this.params
+    const key = [scene, envRotation, envOffsetX, envOffsetY, envOffsetZ, envScale].join('|') // 調整擺放後要重新生成
+    const colliders = this.props.filter(prop => prop.kind === 'hide').map(prop => prop.group)
+    return this.navigation.build(key, [model, ...colliders])
+  }
+
+  /** 顯示可走範圍與路徑（GUI）：還沒生成就先生成 */
+  async _setNavDebugVisible(isVisible) {
+    this.navigation.setDebugVisible(isVisible)
+    if (isVisible) await this._buildNav()
+  }
+
+  /** 自由模式算出新的導航路徑（或導航結束 = null）：除錯顯示路徑；導航的人停了就取消巡邏勾選 */
+  _onNavPath(slot, points) {
+    if (slot !== this.params.navSlot) return
+    this.navigation.showPath(points)
+    if (!points) this.params.navPatrol = false
+  }
+
   /** 目前的 3D 場景模型（Group；沒有 = null） */
   get envModel() {
     return this.environment?.model ?? null
@@ -963,6 +1052,7 @@ class FighterViewer {
     const { x = 0, y = 0, z = 0, rotation = 0, scale = 1 } = entry.transform || {}
     Object.assign(this.params, { envOffsetX: x, envOffsetY: y, envOffsetZ: z, envRotation: rotation, envScale: scale })
     this.stageMaxHalfWidth = entry.halfWidth ?? this.defaultHalfWidth
+    this._resetNav(entry.patrol)
     this._applySceneView(entry.view)
     this._applySceneCameraCollision(entry.cameraCollision)
     this.activeProp = null
@@ -1408,7 +1498,11 @@ class FighterViewer {
       aiThink: (slot, self, opponent) => this.ai[slot].think(self, opponent, Infinity),
       isStandGuard: slot => slot === 'p2' && this.params.p2Guard,
       isCameraHeld: () => this.orbiter.isActive, // 環繞鏡頭（H）中：自由模式不動鏡頭
+      // AI 導航的最短路徑：有導航網格（場景模型）就查，沒有場景直線走過去
+      findPath: (from, to) => (this.navigation.isReady ? this.navigation.findPath(from, to) : { points: [from.clone(), to.clone()], isComplete: true }),
+      onNavPath: (slot, points) => this._onNavPath(slot, points),
     })
+    this.navigation = new Navigation({ scene: this.scene })
     this._syncPropColliders() // 場景的物件比自由模式先建好：補交碰撞物件
     this.hud = new Hud({ camera: this.camera, canvas: this.renderer.domElement, showCoords: this.params.showDebug })
     this.enemyBaseHp = this.combat.gauges.p2.maxHp // 第 1 層敵人的 HP 上限（之後每層加 roguelike enemyHpPerStage）
@@ -1483,7 +1577,8 @@ class FighterViewer {
     gui.add({ reset: () => this._resetGui() }, 'reset').name('全部回到預設（\\）')
 
     // 角色：選角、P2 設定、戰鬥數值（初始值、回復、傷害、補正各一個子群組）
-    const fighterFolder = gui.addFolder('角色')
+    // 預設只展開「場景」群組，其餘收起
+    const fighterFolder = gui.addFolder('角色').close()
     fighterFolder.add(this.params, 'p1', names).name('P1 角色').listen().onChange(v => this.setCharacter('p1', v))
     fighterFolder.add(this.params, 'p2', names).name('P2 角色').listen().onChange(v => this.setCharacter('p2', v))
     fighterFolder.add(this.params, 'p2Guard').name('P2 木樁防禦')
@@ -1492,7 +1587,7 @@ class FighterViewer {
     this.guiControllers.p2AILevel = fighterFolder.add(this.params, 'p2AILevel', levelOptions).name('P2 電腦難度').onChange(v => this._setP2AILevel(v))
     this._setupGaugeGui(fighterFolder)
 
-    const skyFolder = gui.addFolder('背景（天空盒）').close() // 預設收起
+    const skyFolder = gui.addFolder('背景（天空盒）').close()
     skyFolder.add(this.params, 'sky', Object.keys(this.skies)).name('天空').listen().onChange(v => this.setSky(v))
     skyFolder.add(this.params, 'skyRotation', 0, 360, 1).name('轉動（度）').onChange(() => this._applySkyRotation())
     skyFolder.add(this.params, 'cloudCover', 0, 1, 0.05).name('雲量（動態天空）').onChange(v => {
@@ -1504,7 +1599,7 @@ class FighterViewer {
     this.guiControllers.fogFar = skyFolder.add(this.params, 'fogFar', 10, 100, 1).name('霧最濃（m）').onChange(() => this._applySuperFog(this.superFogAmount))
     // 時間與天氣：時間 0 ~ 24 點（可以讓它自己流動）、天氣切換時平滑過渡
     const atmo = this.atmosphere
-    const timeFolder = gui.addFolder('天氣與時間')
+    const timeFolder = gui.addFolder('天氣與時間').close()
     timeFolder.add(atmo, 'time', 0, 24, 0.1).name('時間（點）').listen().onChange(v => atmo.setTime(v))
     timeFolder.add(atmo, 'isRunning').name('時間流動')
     timeFolder.add(atmo, 'speed', 0, 240, 1).name('流速（分鐘 / 秒）')
@@ -1515,7 +1610,7 @@ class FighterViewer {
     timeFolder.add(atmo.lightning, 'enabled').name('閃電（雨天）')
     timeFolder.add(atmo, 'triggerLightning').name('打一次閃電')
     // 黑暗霧：離中心點越遠越暗，最後看不到
-    const darkFolder = gui.addFolder('黑暗霧')
+    const darkFolder = gui.addFolder('黑暗霧').close()
     const applyDark = () => this._applyDarkFog()
     darkFolder.add(this.params, 'darkFog').name('開啟').onChange(applyDark)
     darkFolder.add(this.params, 'darkFogNear', 0, 40, 0.5).name('開始變暗（m）').onChange(applyDark)
@@ -1537,7 +1632,21 @@ class FighterViewer {
 
     sceneFolder.add(this.superCamera, 'dimLevel', 0, 1, 0.05).name('絕招時變暗到')
 
-    const viewFolder = gui.addFolder('顯示 / 播放')
+    // AI 導航：選的人走最短路徑到 A / B，或在 A、B 之間巡邏（自由模式、AI 操作；沒開會自動打開）
+    const navFolder = gui.addFolder('AI 導航').close()
+    navFolder.add(this.params, 'navSlot', { P1: 'p1', P2: 'p2' }).name('誰走').onChange(() => this._stopNav())
+    ;['a', 'b'].forEach(key => {
+      const label = key.toUpperCase()
+      const pointFolder = navFolder.addFolder(`點 ${label}`)
+      ;['x', 'y', 'z'].forEach(axis => pointFolder.add(this.navPoints[key], axis).step(0.1).name(`${axis.toUpperCase()}（m）`).listen())
+      pointFolder.add({ fn: () => this._setNavPointFromFighter(key) }, 'fn').name('設為目前位置')
+      pointFolder.add({ fn: () => this._startNav([key]) }, 'fn').name(`走到 ${label}`)
+    })
+    navFolder.add(this.params, 'navPatrol').name('巡邏（A ↔ B）').listen().onChange(v => (v ? this._startNav(['a', 'b'], true) : this._stopNav()))
+    navFolder.add({ fn: () => this._stopNav() }, 'fn').name('停止')
+    navFolder.add(this.params, 'showNav').name('顯示可走範圍與路徑').onChange(v => this._setNavDebugVisible(v))
+
+    const viewFolder = gui.addFolder('顯示 / 播放').close()
     this.guiControllers.timeScale = viewFolder.add(this.params, 'timeScale', 0, 2, 0.05).name('遊戲速度（- / =）')
     this.pauseController = viewFolder.add(this.params, 'paused').name('暫停（主鍵盤 0）')
     this.guiControllers.showInputs = viewFolder.add(this.params, 'showInputs').name('顯示按鍵紀錄（I）').onChange(v => this._setInputsVisible(v))
@@ -1545,9 +1654,24 @@ class FighterViewer {
     this.guiControllers.showXray = viewFolder.add(this.params, 'showXray').name('被擋住時透視角色（X）')
     this.guiControllers.cameraCollision = viewFolder.add(this.params, 'cameraCollision').name('鏡頭避開物體（B）').onChange(v => this._setCameraCollision(v))
     this.guiControllers.showDebug = viewFolder.add(this.params, 'showDebug').name('座標、判定框、邊界牆、骨架（O）').onChange(v => this._setDebugVisible(v))
-    const fisheyeFolder = viewFolder.addFolder('第一人稱魚眼').close()
-    fisheyeFolder.add(this.fisheye, 'fov', 45, 140, 1).name('視角（度）').onChange(() => this.fisheye.refresh())
-    fisheyeFolder.add(this.fisheye, 'strength', 0, 0.6, 0.01).name('扭曲強度')
+    // 第一人稱（自由模式 C）：鏡頭位置、防晃、移動速度倍率與魚眼（freeMode.firstPerson 直接改，下一個畫面就生效）
+    const fp = this.freeMode.firstPerson
+    const fpFolder = viewFolder.addFolder('第一人稱').close()
+    fpFolder.add(fp, 'stableEye').name('防晃（鏡頭不黏頭骨）')
+    fpFolder.add(fp, 'eyeSmooth', 0, 1, 0.01).name('防晃：高度平滑（秒）')
+    fpFolder.add(fp, 'eyeUp', -0.2, 0.3, 0.01).name('眼睛：頭骨往上（m）')
+    fpFolder.add(fp, 'eyeForward', -0.2, 0.5, 0.01).name('眼睛：往前（m）')
+    fpFolder.add(fp, 'eyeRate', 0.5, 1, 0.01).name('眼睛：無頭骨時身高比例')
+    fpFolder.add(fp, 'startPitch', -60, 30, 1).name('進入時視角（度，負 = 往下）')
+    fpFolder.add(fp, 'maxPitch', 0.3, 1.55, 0.05).name('上下最多看（弧度）')
+    fpFolder.add(fp, 'transition', 0.05, 2, 0.05).name('切換秒數')
+    fpFolder.add(fp, 'headHideLead', 0, 0.3, 0.01).name('切換：提早藏頭（秒）')
+    fpFolder.add(fp, 'back', 0, 1, 0.05).name('後走速度倍率')
+    fpFolder.add(fp, 'side', 0, 1, 0.05).name('側走速度倍率')
+    fpFolder.add(fp.deathRise, 'frames', 0, 120, 1).name('倒地視角上抬：最後幾幀')
+    fpFolder.add(fp.deathRise, 'deg', 0, 60, 1).name('倒地視角上抬：角度（度）')
+    fpFolder.add(this.fisheye, 'fov', 45, 140, 1).name('魚眼：視角（度）').onChange(() => this.fisheye.refresh())
+    fpFolder.add(this.fisheye, 'strength', 0, 0.6, 0.01).name('魚眼：扭曲強度')
   }
 
   /**
@@ -1562,14 +1686,14 @@ class FighterViewer {
       target.add(p1, key, min, max, step).name(name).onChange(v => { p2[key] = v })
     }
 
-    const baseFolder = folder.addFolder('初始值')
+    const baseFolder = folder.addFolder('初始值').close()
     addGauge(baseFolder, 'maxHp', '血量上限', 1000, 30000, 500)
     addGauge(baseFolder, 'barSize', 'DG / SG 每格點數', 1000, 12000, 500)
     addGauge(baseFolder, 'startDgBars', 'DG 初始格數', 0, p1.dgMaxBars, 1)
     addGauge(baseFolder, 'startSgBars', 'SG 初始格數', 0, p1.maxBars, 1)
     baseFolder.add({ reset: () => this.combat.resetGauges() }, 'reset').name('重置血量與量條')
 
-    const regenFolder = folder.addFolder('回復 / 消耗（每 60 幀)')
+    const regenFolder = folder.addFolder('回復 / 消耗（每 60 幀)').close()
     addGauge(regenFolder, 'dgRegen', 'DG 回復', 0, 12000, 100)
     addGauge(regenFolder, 'sgRegen', 'SG 回復', 0, 3000, 50)
     addGauge(regenFolder, 'wlDecay', 'WL 移除', 0, 2000, 50)
@@ -1582,13 +1706,13 @@ class FighterViewer {
     addGauge(regenFolder, 'wlDgDelay', '扣白血時，DG 回復CD', 0, 300, 5)
 
     // 招式傷害：擊中時敵血量減少（空中重攻擊跟著重拳）
-    const damageFolder = folder.addFolder('招式傷害')
+    const damageFolder = folder.addFolder('招式傷害').close()
     const damageNames = { light: '輕拳', medium: '中拳', heavy: '重拳（含空中重攻擊、重連擊）', DI: '動力衝擊' }
     Object.entries(damageNames).forEach(([key, name]) => damageFolder.add(rules.damage, key, 0, 3000, 10).name(name))
     damageFolder.add(rules, 'superDamage', 0, 3000, 50).name('SA 默認每擊傷害')
 
     // 連段補正：這招打中後，同一連段下一擊的傷害倍率（累乘），最低 minScaling
-    const scalingFolder = folder.addFolder('連段補正')
+    const scalingFolder = folder.addFolder('連段補正').close()
     Object.entries(damageNames).forEach(([key, name]) => scalingFolder.add(rules.scaling, key, 0, 1, 0.05).name(name))
     scalingFolder.add(rules, 'rushScaling', 0, 1, 0.05).name('衝刺取消')
     scalingFolder.add(rules, 'minScaling', 0, 1, 0.05).name('最低補正')

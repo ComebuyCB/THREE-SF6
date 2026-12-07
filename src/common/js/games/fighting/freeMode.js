@@ -68,6 +68,14 @@ export class FreeMode {
       isStandGuard: null, // (slot) → 一直原地防禦（GUI「P2 木樁防禦」）
       runSpeed: 4, // 跑步速度（公尺 / 秒）
       turnSpeed: 12, // 轉向速度：越大轉越快
+      findPath: null, // (from, to) → { points, isComplete } | null：最短路徑（main.js 的 Navigation）；沒有 = 直線走過去
+      onNavPath: null, // (slot, points | null) → 算出新路徑時通知（除錯顯示）
+      // AI 導航（navigateTo）：arrive = 離轉折點水平多近算到（公尺），arriveHeight = 高度差多少以內才算（上下樓同一個位置不會誤判）
+      //   moveAngle = 跟下一段的方向差超過幾度才停下來原地轉（比一般走動寬，轉角不會每個都停），patrolWait = 巡邏到點後停幾秒
+      //   stuck = 幾秒內離轉折點沒變近就重新找路；retry = 連續重新找路幾次還是卡住就放棄
+      nav: { arrive: 0.35, arriveHeight: 1.2, moveAngle: 75, patrolWait: 1, stuck: { time: 1.5, gap: 0.1 }, retry: 3 },
+      // AI 轉向：每秒最多轉 speed 弧度（約 570 度，轉身 180 度約 0.3 秒），面向跟要走 / 對手的方向差超過 moveAngle 度時先原地轉、不移動也不出招
+      aiTurn: { speed: 10, moveAngle: 30 },
       radius: 0.3, // 人物擋牆半徑（公尺）
       rayHeights: [0.4, 1.2], // 擋牆射線的高度（公尺）：膝蓋、胸口
       groundRay: { from: 3, length: 6 }, // 場景邊緣偵測：從腳底上方多高（公尺）往下找地面、找多遠
@@ -96,7 +104,9 @@ export class FreeMode {
       //   transition = 切換第一 / 第三人稱時鏡頭移過去的秒數
       //   headHideLead = 切換時鏡頭到位前幾秒就先藏頭（鏡頭最後幾幀已經進到頭裡，晚藏會看到臉的內側閃一下）
       //   deathRise = 倒地不起（死亡動畫）的最後 frames 幀，視角平滑往上抬 deg 度（疊在當下的視角上，停在最後一幀時維持）
-      firstPerson: { transition: 0.4, headHideLead: 0.05, deathRise: { frames: 50, deg: 25 }, eyeUp: 0.08, eyeForward: 0.03, eyeRate: 0.93, maxPitch: 1.3, startPitch: -10, back: 0.5, side: 0.7 },
+      //   stableEye = 防晃：鏡頭水平位置固定在人物中心（不跟頭骨左右晃），高度跟頭骨但平滑 eyeSmooth 秒（跑步、出拳的上下晃動被濾掉，蹲下、倒地還是會跟）
+      //     false = 鏡頭直接黏在頭骨上（會跟著動畫晃）
+      firstPerson: { transition: 0.4, headHideLead: 0.05, deathRise: { frames: 50, deg: 25 }, eyeUp: 0.08, eyeForward: 0.25, eyeRate: 0.93, maxPitch: 1.3, startPitch: -10, back: 0.5, side: 0.7, stableEye: true, eyeSmooth: 0.25 },
       fps: 60, // 格鬥邏輯的幀率（同 fighter.js）
       overheadRate: 0.8, // 高度差超過身高的這個比例就不推擠（越過頭頂）
       dashStyle: { anim: 'fastRun', speedRate: 2 }, // 自由模式的衝刺：動作、位移倍率（相對格鬥模式）
@@ -188,6 +198,8 @@ export class FreeMode {
       safeTimer: 0,
       stuckTime: 0, // 連續卡著幾秒
       lastPos: null, // 上一個畫面的位置（穿牆檢查）
+      // AI 導航中（navigateTo）：{ targets, target（目前要去第幾個）, isPatrol, path, index（下一個轉折點）, wait, best, stuckTime, retry }
+      nav: null,
     }]))
     this.accumulator = 0
     this.setEnv(env)
@@ -370,6 +382,29 @@ export class FreeMode {
     if (slot === this.followSlot) this.cameraGroundY = pos.y
   }
 
+  /**
+   * AI 導航：走最短路徑到 targets（世界座標）；isPatrol = 依序來回巡邏（最後一個走完回到第一個）
+   * 只有 AI 操作中的人會走（玩家操作時保留，打開 AI 後接著走）；導航中不理對手
+   */
+  navigateTo(slot, targets, { isPatrol = false } = {}) {
+    const st = this.states[slot]
+    if (!st || !targets?.length) return
+    st.nav = { targets: targets.map(t => t.clone()), target: 0, isPatrol, path: null, index: 0, wait: 0, best: Infinity, stuckTime: 0, retry: 0 }
+  }
+
+  /** 停止導航 */
+  stopNav(slot) {
+    const st = this.states[slot]
+    if (!st?.nav) return
+    st.nav = null
+    this.onNavPath?.(slot, null)
+  }
+
+  /** 是否導航中（含巡邏） */
+  isNavigating(slot) {
+    return !!this.states[slot]?.nav
+  }
+
   /** 起身：坐好之後才可以（坐下途中按無效）；播完回到自由移動 */
   standUp(slot) {
     const st = this.states[slot]
@@ -433,6 +468,7 @@ export class FreeMode {
    * @param {number} realDelta 真實時間（秒）：鏡頭移動用，暫停時照常
    */
   update(delta, pressed, ai, realDelta = delta) {
+    this.aiSlots = ai // 第一人稱跟隨的人由 AI 操作時，視角跟著他的面向（_updateFirstPersonCamera）
     this.camera.getWorldDirection(this.forward).setY(0).normalize()
     this.right.set(-this.forward.z, 0, this.forward.x)
 
@@ -596,6 +632,7 @@ export class FreeMode {
     const eye = fighter.getHeadPosition()
     if (eye) eye.y += eyeUp
     const pos = eye ?? fighter.model.position.clone().setY(fighter.model.position.y + fighter.characterHeight * eyeRate)
+    if (this.firstPerson.stableEye) this._stabilizeEye(fighter, pos)
     pos.addScaledVector(this._getYawDir(), eyeForward)
     const pitch = fp.pitch + this._getDeathRise(fighter) // 倒地不起的最後幾幀視角往上抬
     const look = new THREE.Vector3(Math.sin(fp.yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(fp.yaw) * Math.cos(pitch))
@@ -617,6 +654,25 @@ export class FreeMode {
     }
     fighter.setHeadHidden(true)
     this.hiddenHead = fighter
+  }
+
+  /**
+   * 第一人稱防晃（firstPerson.stableEye）：直接改 pos
+   * 水平 = 人物中心；高度 = 頭骨離人物腳底的高度做低通濾波（指數平滑，eyeSmooth 秒），跳躍跟著 model.position 不延遲
+   */
+  _stabilizeEye(fighter, pos) {
+    const base = fighter.model.position
+    const height = pos.y - base.y
+    const now = performance.now()
+    const last = this.eyeSmooth
+    if (!last || last.fighter !== fighter || now - last.time > 200) {
+      this.eyeSmooth = { fighter, height, time: now } // 剛進第一人稱、換人、或隔太久沒更新：直接用當下高度
+    } else {
+      const k = 1 - Math.exp(-(now - last.time) / 1000 / Math.max(this.firstPerson.eyeSmooth, 1e-3))
+      last.height += (height - last.height) * k
+      last.time = now
+    }
+    pos.set(base.x, base.y + this.eyeSmooth.height, base.z)
   }
 
   /**
@@ -736,7 +792,9 @@ export class FreeMode {
     const other = this._getOpponent(fighter)
     const dist = other.model.position.clone().sub(fighter.model.position).setY(0).length()
     this._updateSight(fighter, st, delta)
-    this._setEngine(fighter, st, !fighter.canAct || fighter.isAirborne || (this._isAware(st) && dist <= this.aiFight.engageDistance))
+    // 導航中不理對手（專心走到目的地）；被打中、在空中照常交給格鬥邏輯
+    const isEngage = !st.nav && this._isAware(st) && dist <= this.aiFight.engageDistance
+    this._setEngine(fighter, st, !fighter.canAct || fighter.isAirborne || isEngage)
     return { move: 0 }
   }
 
@@ -773,7 +831,12 @@ export class FreeMode {
     const other = this._getOpponent(fighter)
     if (fighter.canAct) {
       const toOther = other.model.position.clone().sub(fighter.model.position).setY(0)
-      if (toOther.lengthSq() > 1e-6) this._aim(fighter, st, toOther)
+      if (toOther.lengthSq() > 1e-6) {
+        // 從目前的面向往對手轉，每幀最多 aiTurn.speed / fps 弧度；差太多時這一幀先轉，不移動、不出招
+        const { yaw, left } = this._turnYaw(fighter.model.rotation.y, toOther, 1 / this.fps)
+        this._aim(fighter, st, new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)))
+        if (left > THREE.MathUtils.degToRad(this.aiTurn.moveAngle)) return { move: 0 }
+      }
     }
     const localX = this.space.localX(fighter, other)
     const opponentInLine = new Proxy(other, {
@@ -797,6 +860,7 @@ export class FreeMode {
     }
     fighter.isGuarding = false
     fighter.model.scale.x = Math.abs(fighter.model.scale.x)
+    if (st.nav) st.nav.path = null // 被打飛、跳過之後位置變了：從現在的位置重新找路
   }
 
   /** 自由狀態：跑、轉向、播動畫；AI 隨意走動 */
@@ -805,16 +869,20 @@ export class FreeMode {
       this._updateFirstPersonMove(slot, fighter, pressed, delta)
       return
     }
-    const dir = ai[slot] ? this._getWanderDir(fighter, st, delta) : this._getInputDir(this.keys[slot], pressed)
+    let dir
+    if (!ai[slot]) dir = this._getInputDir(this.keys[slot], pressed)
+    else dir = st.nav ? this._getNavDir(slot, fighter, st, delta) : this._getWanderDir(fighter, st, delta)
     const sprintKey = this.keys[slot].sprint
     const isSprint = !ai[slot] && !!dir && !!sprintKey && pressed.has(sprintKey)
-    const isMoved = dir ? this._move(fighter, dir, delta, isSprint ? this.sprintRate : 1) : false
-    // AI 撞到東西：馬上換個方向繼續走；追對手被擋住就放棄（忘掉對手，之後要再看到才會追）
-    if (ai[slot] && dir && !isMoved) {
+    // AI：先原地轉向要走的方向（固定轉速），差不多轉到了才開始跑
+    const isTurning = ai[slot] && !!dir && this._turnAI(fighter, dir, delta, st.nav ? this.nav.moveAngle : this.aiTurn.moveAngle)
+    const isMoved = dir && !isTurning ? this._move(fighter, dir, delta, isSprint ? this.sprintRate : 1) : false
+    // AI 撞到東西：馬上換個方向繼續走；追對手被擋住就放棄（忘掉對手，之後要再看到才會追）；導航中由 _getNavDir 處理卡住
+    if (ai[slot] && dir && !isTurning && !isMoved && !st.nav) {
       if (this._isAware(st)) st.lostTime = Infinity
       this._turnAway(st.wander)
     }
-    fighter.playLoop(dir ? this._getRunKey(fighter, isSprint) : 'idle')
+    fighter.playLoop(dir && !isTurning ? this._getRunKey(fighter, isSprint) : 'idle')
     fighter.mixer.update(delta)
     fighter.updateEffects(delta) // 衝刺取消的發光、受擊紅光照時間淡出
   }
@@ -1091,7 +1159,10 @@ export class FreeMode {
   _updateFirstPersonCamera(fighter, dx, dy, delta) {
     const fp = this.fp
     const { maxPitch } = this.firstPerson
-    if (this.isLockOn || this.attackerTurn) {
+    if (this.aiSlots?.[this.followSlot]) {
+      // AI 操作中（按 1 / 2）：視角水平方向 = 人物面向（眼睛前方），滑鼠只能上下看
+      fp.yaw = fighter.model.rotation.y
+    } else if (this.isLockOn || this.attackerTurn) {
       const other = this.isLockOn ? this._getOpponent(fighter) : this.attackerTurn.other
       const to = other.model.position.clone().sub(fighter.model.position)
       const speed = this.isLockOn ? this.lockOnTurnSpeed * this._getLockOnNearRate(to) : this.hitTurn.speed
@@ -1192,6 +1263,97 @@ export class FreeMode {
   _getRunKey(fighter, isSprint = false) {
     if (isSprint && fighter.actions[this.dashStyle.anim]) return this.dashStyle.anim
     return fighter.actions.run ? 'run' : 'walk'
+  }
+
+  /**
+   * 從 from（弧度）往 dir 的方向轉，最多轉 aiTurn.speed × delta 弧度
+   * @returns {{ yaw: number, left: number }} 轉完的角度、還差幾弧度（絕對值）
+   */
+  _turnYaw(from, dir, delta) {
+    const goal = Math.atan2(dir.x, dir.z)
+    const diff = Math.atan2(Math.sin(goal - from), Math.cos(goal - from))
+    const turn = Math.sign(diff) * Math.min(Math.abs(diff), this.aiTurn.speed * delta)
+    return { yaw: from + turn, left: Math.abs(diff - turn) }
+  }
+
+  /** AI 自由走動的轉向：固定轉速轉向 dir；回傳是否還在轉（差超過 moveAngle 度，這個畫面先不移動） */
+  _turnAI(fighter, dir, delta, moveAngle = this.aiTurn.moveAngle) {
+    const model = fighter.model
+    const { yaw, left } = this._turnYaw(model.rotation.y, dir, delta)
+    model.rotation.y = yaw
+    model.scale.x = Math.abs(model.scale.x)
+    return left > THREE.MathUtils.degToRad(moveAngle)
+  }
+
+  /**
+   * AI 導航：往路徑的下一個轉折點走（回傳水平方向；null = 這個畫面不走）
+   * 沒有路徑就從現在的位置找（findPath）；到了最後一點：巡邏 → 停 patrolWait 秒後去下一個目標，否則導航結束
+   * 卡住（stuck.time 秒內離轉折點沒變近 stuck.gap）→ 重新找路，連續 retry 次還是卡住就放棄
+   */
+  _getNavDir(slot, fighter, st, delta) {
+    const nav = st.nav
+    const pos = fighter.model.position
+    if (nav.wait > 0) {
+      nav.wait -= delta
+      return null
+    }
+    if (!nav.path && !this._findNavPath(slot, pos, nav)) {
+      this.stopNav(slot)
+      return null
+    }
+    const { arrive, arriveHeight, stuck, retry } = this.nav
+    const isArrived = p => Math.hypot(p.x - pos.x, p.z - pos.z) <= arrive && Math.abs(p.y - pos.y) <= arriveHeight
+    while (nav.index < nav.path.length && isArrived(nav.path[nav.index])) {
+      nav.index++
+      nav.best = Infinity
+      nav.stuckTime = 0
+    }
+    if (nav.index >= nav.path.length) {
+      nav.retry = 0
+      if (!nav.isPatrol) {
+        this.stopNav(slot)
+        return null
+      }
+      nav.target = (nav.target + 1) % nav.targets.length
+      nav.path = null
+      nav.wait = this.nav.patrolWait
+      return null
+    }
+    const next = nav.path[nav.index]
+    const to = new THREE.Vector3(next.x - pos.x, 0, next.z - pos.z)
+    const dist = to.length()
+    // 卡住檢查：有變近（超過 gap）就重新計時
+    if (dist < nav.best - stuck.gap) {
+      nav.best = dist
+      nav.stuckTime = 0
+    } else if ((nav.stuckTime += delta) > stuck.time) {
+      nav.retry++
+      if (nav.retry > retry) {
+        console.warn(`[FreeMode] ${slot} 導航卡住，放棄`)
+        this.stopNav(slot)
+        return null
+      }
+      nav.path = null
+      return null
+    }
+    return dist > 1e-4 ? to.divideScalar(dist) : null
+  }
+
+  /** 從 pos 找到目前目標的路徑，存進 nav；找不到可走的位置回傳 false */
+  _findNavPath(slot, pos, nav) {
+    const goal = nav.targets[nav.target]
+    const result = this.findPath ? this.findPath(pos, goal) : { points: [pos.clone(), goal.clone()], isComplete: true }
+    if (!result) {
+      console.warn(`[FreeMode] ${slot} 找不到路徑（起點或目標附近沒有可以走的地方）`, goal)
+      return false
+    }
+    if (!result.isComplete) console.warn(`[FreeMode] ${slot} 目標到不了，改走到最接近的地方`, goal)
+    nav.path = result.points
+    nav.index = 1 // 第 0 點是起點
+    nav.best = Infinity
+    nav.stuckTime = 0
+    this.onNavPath?.(slot, nav.path)
+    return true
   }
 
   /** 轉向並往 dir 跑一步；回傳是否有移動（整個被牆擋住 = false） */

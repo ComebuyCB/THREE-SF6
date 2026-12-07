@@ -18,10 +18,10 @@ export class Gauge {
       dgMaxBars: 6, // DG 上限格數
       rushBars: 3, // 衝刺取消消耗幾格 DG
       startDgBars: 6,
-      startSgBars: 1,
+      startSgBars: 3,
       fps: 60,
       dgRegen: 3000, // 每秒（60 幀）回復
-      sgRegen: 300,
+      sgRegen: 600,
       wlDecay: 200, // 每秒（60 幀）減少
       emptyRushWL: 1000, // DG 不足 rushBars 格時衝刺取消：WL 增加
       overflowPerWL: 10, // 防禦時 DG 扣到 0 以下：每溢出幾點 DG = 1 WL
