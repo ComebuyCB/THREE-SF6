@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { SitSpot } from './sitSpot.js'
 import { HideSpot } from './hideSpot.js'
+import { floorMaterials } from './floorMaterials.js'
 
 /**
  * Environment：3D 場景模型與場景裡的物件（跟玩法無關）
@@ -10,6 +11,10 @@ import { HideSpot } from './hideSpot.js'
  *   model = GLB；null = 沒有場景模型
  *   ground = 地面平面 y = a·x + b·z + c（模型原始座標，公尺），載入後轉平、對齊 y = 0，角色才會剛好站在地上
  *   transform = 預設擺放 { x, y, z, rotation（度）, scale }（setScene 時套用，之後可用 setTransform 調）
+ *   floor = 室外地板（模型外圍沒有地面時用）：一整片平面墊在場景模型底下
+ *     材質：model = 取地板模型（GLB）的材質；或 material = 程式產生的材質名稱（floorMaterials，例如 'asphalt'）+ materialOptions
+ *     { model / material, tileSize（貼圖每幾公尺重複一次）, margin（場景模型外圍多鋪幾公尺）, y（地面高度，轉平後的模型座標；沒給 = 模型最低點）}
+ *     掛在場景模型的 Group 裡（跟著 transform 移動，碰撞、導航也算進去）
  *   props = 放在場景裡的物件（世界座標，不跟 transform 移動）：{ type, ...options }，type 對到 propTypes（sit = SitSpot、hide = HideSpot）
  *   其他欄位（例如打鬥場地寬度）原樣留給使用的人讀（entry）
  *
@@ -27,8 +32,8 @@ export class Environment {
       onModelChange: null, // (model, entry)
       // 烘焙好光影的模型（MeshBasicMaterial，不吃燈光、接不到影子）：疊一層只畫影子的網格，opacity = 影子最深多黑
       shadowCatcher: { enabled: true, opacity: 0.45 },
-      onLoadStart: null, // (name)
-      onProgress: null, // (event, name)
+      onLoadStart: null, // (name, model)：model = 場景模型網址
+      onProgress: null, // (event, name, model)
       onLoadEnd: null, // (name)
     }
 
@@ -217,28 +222,87 @@ export class Environment {
     this.onPropsChange?.(this.props)
   }
 
+  /** 模型每個網格：接影子、材質套發光 / onMaterial / 亮度；不吃燈光的加陰影接收層 */
+  _prepareMaterials(root, emissive = {}) {
+    const unlit = []
+    root.traverse(obj => {
+      if (!obj.isMesh) return
+      obj.receiveShadow = true
+      ;[obj.material].flat().forEach(material => {
+        // emissive：名稱包含這個字的材質自己發光（例如天花板的燈片）
+        const key = Object.keys(emissive).find(k => material.name.includes(k))
+        if (key && material.emissive) material.emissive.set(emissive[key])
+        this.onMaterial?.(material)
+        this._patchLight(material)
+      })
+      if (this._isUnlit(obj)) unlit.push(obj)
+    })
+    unlit.forEach(obj => this._addShadowCatcher(obj)) // traverse 結束後才加，避免走訪到新加的
+  }
+
+  /**
+   * 室外地板的材質：material = 程式產生（floorMaterials）；model = 地板模型第一個網格的材質
+   * @returns {Promise<THREE.Material | null>} 沒有 / 載入失敗 = null（不影響場景）
+   */
+  async _getFloorMaterial(loader, { model, material, materialOptions }) {
+    if (material) {
+      const create = floorMaterials[material]
+      if (!create) console.warn(`[Environment] 沒有地板材質 ${material}`)
+      return create?.(materialOptions) ?? null
+    }
+    if (!model) return null
+    try {
+      const gltf = await loader.loadAsync(model)
+      let source = null
+      gltf.scene.traverse(obj => { if (!source && obj.isMesh) source = obj })
+      return source ? [source.material].flat()[0] : null
+    } catch (err) {
+      console.warn(`[Environment] 地板模型 ${model} 載入失敗`, err)
+      return null
+    }
+  }
+
+  /**
+   * 室外地板：一整片平面鋪滿場景模型（轉平後）的水平範圍 + margin，材質由 _getFloorMaterial 取得
+   * 貼圖照世界座標重複：每 tileSize 公尺一張（無縫貼圖才不會看到接縫）
+   * 高度：y 有給就用；沒給 = 場景模型最低點 + lift（貼著模型底部，lift 避免跟模型底面重疊閃爍）
+   * 平面切成約 cell 公尺的格子（導航只取場地附近的三角形，太大的三角形會被略過）
+   * @returns {THREE.Mesh | null}
+   */
+  _buildFloor(material, level, { y = null, lift = 0.01, margin = 10, tileSize = 3, cell = 4 }) {
+
+    level.updateMatrixWorld(true)
+    const area = new THREE.Box3().setFromObject(level, true) // 逐頂點算（轉平後的模型有傾斜，用包圍盒會算太低）
+    const height = y ?? area.min.y + lift
+    const minX = area.min.x - margin
+    const minZ = area.min.z - margin
+    const width = area.max.x + margin - minX
+    const depth = area.max.z + margin - minZ
+    const geometry = new THREE.PlaneGeometry(width, depth, Math.ceil(width / cell), Math.ceil(depth / cell))
+    geometry.rotateX(-Math.PI / 2).translate(minX + width / 2, height, minZ + depth / 2)
+    // UV = 世界座標 / tileSize（z 反過來，貼圖不會左右顛倒）
+    const pos = geometry.attributes.position
+    const uv = geometry.attributes.uv
+    for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / tileSize, -pos.getZ(i) / tileSize)
+
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.name = 'floor'
+    this._prepareMaterials(mesh)
+    return mesh
+  }
+
   /**
    * 載入場景模型：外層 Group 管擺放，內層把地面平面轉平、往下移到 y = 0
    * @returns {Promise<THREE.Group | null>} 載入失敗回傳 null（之後再選一次會重新載入）
    */
-  async _load(name, { model, ground = [0, 0, 0], emissive = {} }) {
-    this.onLoadStart?.(name)
+  async _load(name, { model, ground = [0, 0, 0], emissive = {}, floor = null }) {
+    this.onLoadStart?.(name, model)
     try {
-      const gltf = await new GLTFLoader().loadAsync(model, e => this.onProgress?.(e, name))
-      const unlit = []
-      gltf.scene.traverse(obj => {
-        if (!obj.isMesh) return
-        obj.receiveShadow = true
-        ;[obj.material].flat().forEach(material => {
-          // emissive：名稱包含這個字的材質自己發光（例如天花板的燈片）
-          const key = Object.keys(emissive).find(k => material.name.includes(k))
-          if (key && material.emissive) material.emissive.set(emissive[key])
-          this.onMaterial?.(material)
-          this._patchLight(material)
-        })
-        if (this._isUnlit(obj)) unlit.push(obj)
-      })
-      unlit.forEach(obj => this._addShadowCatcher(obj)) // traverse 結束後才加，避免走訪到新加的
+      const loader = new GLTFLoader()
+      // 地板模型跟場景模型一起載；地板載入失敗不影響場景
+      const floorLoad = floor ? this._getFloorMaterial(loader, floor) : null
+      const gltf = await loader.loadAsync(model, e => this.onProgress?.(e, name, model))
+      this._prepareMaterials(gltf.scene, emissive)
       const [a, b, c] = ground
       const level = new THREE.Group()
       // 平面 y = a·x + b·z + c 的法線 (-a, 1, -b) 轉到正上方，平面上 (0, c, 0) 那點移到原點
@@ -247,6 +311,8 @@ export class Environment {
       level.add(gltf.scene)
       const group = new THREE.Group()
       group.add(level)
+      const floorMaterial = await floorLoad
+      if (floorMaterial) group.add(this._buildFloor(floorMaterial, level, floor))
       return group
     } catch (err) {
       console.warn(`[Environment] 場景模型 ${model} 載入失敗`, err)

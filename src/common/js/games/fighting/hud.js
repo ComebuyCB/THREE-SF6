@@ -56,7 +56,7 @@ export class Hud {
         dg,
         sg,
         dgCells: [...dg.children],
-        sgCells: [...sg.children],
+        sgCell: sg.querySelector('._cell'),
         sgNum: superGauge.querySelector('.js-gauge-sg-num'),
       }]
     }))
@@ -68,6 +68,7 @@ export class Hud {
     }))
     this.gameSpeedEl = comboDebugEl?.querySelector(this.gameSpeed)
     this.projected = new THREE.Vector3()
+    this.displayPos = new THREE.Vector3() // 顯示用的座標（toDisplay 換算後）
 
     // 5. init
     this.init()
@@ -84,8 +85,11 @@ export class Hud {
     this.coordEls.forEach(el => el.classList.toggle('is_hide', !isVisible))
   }
 
-  /** 每次畫面更新：座標文字（x、y、z，公尺）跟著人物腳底移動；格鬥模式 z 固定 0，自由模式會前後走動 */
-  updateCoords(fighters) {
+  /**
+   * 每次畫面更新：座標文字（x、y、z，公尺）跟著人物腳底移動；格鬥模式 z 固定 0，自由模式會前後走動
+   * @param {(pos: THREE.Vector3, target: THREE.Vector3) => THREE.Vector3} [toDisplay] 顯示的座標換算（例如換成場景座標）；沒給 = 世界座標
+   */
+  updateCoords(fighters, toDisplay = null) {
     if (!this.showCoords) return
     const { clientWidth: w, clientHeight: h } = this.canvas
 
@@ -93,11 +97,12 @@ export class Hud {
       const el = this.coordEls[i]
       if (!fighter) return
 
-      const { x, y, z } = fighter.model.position
-      this.projected.set(x, y, z).project(this.camera)
+      const pos = fighter.model.position
+      this.projected.copy(pos).project(this.camera)
       const left = (this.projected.x * 0.5 + 0.5) * w
       const top = (-this.projected.y * 0.5 + 0.5) * h
       el.style.transform = `translate(${left}px, ${top}px)`
+      const { x, y, z } = toDisplay ? toDisplay(pos, this.displayPos) : pos
       el.textContent = `x ${x.toFixed(2)}　y ${y.toFixed(2)}　z ${z.toFixed(2)}`
     })
   }
@@ -126,20 +131,21 @@ export class Hud {
   }
 
   /**
-   * 每次畫面更新：血量、虛血、DG、SG 寫進畫面
+   * 每次畫面更新：血量、虛血、連段傷害（紅色）、DG、SG 寫進畫面
    * @param {{ p1: Gauge, p2: Gauge }} gauges
+   * @param {{ p1: number|null, p2: number|null }} comboHp 連段開始前的血量（Combat.comboHp），null = 不在連段中
    */
-  updateGauges(gauges) {
+  updateGauges(gauges, comboHp = {}) {
     Object.entries(this.gauges).forEach(([slot, els]) => {
       const g = gauges[slot]
       if (!g) return
+      const startHp = comboHp[slot]
       els.hp.style.setProperty('--hp', g.hp / g.maxHp)
+      els.hp.style.setProperty('--dmg', startHp == null ? 0 : Math.max(0, startHp - g.hp) / g.maxHp) // 這次連段扣掉的血
       els.hp.style.setProperty('--wl', Math.min(g.wl, g.hp) / g.maxHp) // 虛血最多畫到剩下的血量
       this._fitCells(els.dg, els.dgCells, g.dgMaxBars)
-      this._fitCells(els.sg, els.sgCells, g.maxBars)
       this._setCells(els.dgCells, g.dg, g.barSize)
-      this._setCells(els.sgCells, g.sg, g.barSize)
-      this._setText(els.sgNum, Math.floor(g.sg / g.barSize))
+      this._setSuper(els, g)
       this._setAttr(els.hp, 'aria-valuemax', g.maxHp)
       this._setAttr(els.dg, 'aria-valuemax', g.dgMaxPoints)
       this._setAttr(els.sg, 'aria-valuemax', g.maxPoints)
@@ -209,6 +215,18 @@ export class Hud {
       cell.style.setProperty('--fill', fill)
       cell.classList.toggle('is_full', fill >= 1)
     })
+  }
+
+  /**
+   * SG 只畫一格：數字 = 已存的格數，量條 = 下一格集到多少；存滿上限時量條全滿（is_full）
+   */
+  _setSuper(els, g) {
+    const bars = Math.floor(g.sg / g.barSize)
+    const isMax = bars >= g.maxBars
+    const fill = isMax ? 1 : (g.sg - bars * g.barSize) / g.barSize
+    els.sgCell.style.setProperty('--fill', fill)
+    els.sgCell.classList.toggle('is_full', isMax)
+    this._setText(els.sgNum, bars)
   }
 
   /** 數值有變才寫入，避免每個畫面都改 DOM */

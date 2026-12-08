@@ -4,6 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Fighter Viewer</title>
+  <!-- 字型：Google Fonts 的 Noto Sans TC，只載入 300 ~ 600 粗度（可變字型的範圍） -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300..600&display=swap">
   <link rel="stylesheet" href="src/common/css/index.css">
 
   <!-- importmap：讓 import 'three' 指向 CDN，不需打包工具 -->
@@ -23,8 +27,15 @@
 <body>
   <main id="stage" class="index_stage"></main>
 
-  <div id="loading" class="index_loading">
-    <p class="index_loading-text">載入中…<span id="loadingProgress">0%</span></p>
+  <!-- 載入畫面：遊戲標題、載入中 XX%...、正在做什麼（main.js _showLoading / _onProgress 寫入） -->
+  <div id="loading" class="index_loading" role="status">
+    <div class="index_loading-box">
+      <h1 class="index_loading-title">Dodge Step Fighters</h1>
+      <p class="index_loading-text">載入中 <span class="js-loading-percent">0</span>%...</p>
+      <p class="index_loading-task js-loading-task"></p>
+      <!-- 一開始載入完（is_ready）：換成這行，按任意鍵 / 點擊開始（main.js _waitStart） -->
+      <p class="index_loading-start">按任意鍵開始...</p>
+    </div>
   </div>
 
   <!-- 第一人稱的畫面四周染色（main.js _updateScreenTint）：衝刺取消 = 綠、受擊 = 紅，跟人物身上的顏色同步淡出 -->
@@ -84,6 +95,7 @@
   <!-- 血量與動力槽（DG）：畫面上方，P1 左、P2 右，從外側往中間扣；數值由 hud.js updateGauges 寫入 -->
   <section id="statusP1" class="index_status is_p1" aria-label="P1 血量與動力槽">
     <div class="index_status-hp js-gauge-hp" role="meter" aria-label="P1 血量" aria-valuemin="0" aria-valuemax="10000" aria-valuenow="10000">
+      <span class="_dmg"></span>
       <span class="_fill"></span>
       <span class="_wl"></span>
     </div>
@@ -102,12 +114,13 @@
   </section>
   <section id="statusP2" class="index_status is_p2" aria-label="P2 血量與動力槽">
     <div class="index_status-hp js-gauge-hp" role="meter" aria-label="P2 血量" aria-valuemin="0" aria-valuemax="10000" aria-valuenow="10000">
+      <span class="_dmg"></span>
       <span class="_fill"></span>
       <span class="_wl"></span>
     </div>
-    <!-- DG 另一側：角色名字（hud.js setName）、AI 操作中的紅點（is_ai 時閃爍） -->
+    <!-- DG 另一側：角色名字（hud.js setName）、AI 操作中的紅點（is_ai 時閃爍）、電腦難度（round.js） -->
     <div class="index_status-row">
-      <p class="index_status-info"><span class="_ai" title="AI 操作中"></span><span class="_name js-status-name"></span></p>
+      <p class="index_status-info"><span class="_ai" title="AI 操作中"></span><span class="_name js-status-name"></span><span class="_level js-status-level"></span></p>
       <div class="index_status-dg js-gauge-dg" role="meter" aria-label="P2 動力槽" aria-valuemin="0" aria-valuemax="36000" aria-valuenow="36000">
         <span class="_cell"></span>
         <span class="_cell"></span>
@@ -132,14 +145,10 @@
     </dl>
   </section>
 
-  <!-- 絕招量條（SG）：畫面下方，P1 左、P2 右；數字 = 已滿的格數 -->
+  <!-- 絕招量條（SG）：畫面下方，P1 左、P2 右；數字 = 已存的格數，量條只有一格 = 下一格集到多少（存滿上限時全滿） -->
   <section id="superP1" class="index_super is_p1" aria-label="P1 絕招量條">
     <span class="_num js-gauge-sg-num">0</span>
     <div class="index_super-bar js-gauge-sg" role="meter" aria-label="P1 絕招量條" aria-valuemin="0" aria-valuemax="30000" aria-valuenow="0">
-      <span class="_cell"></span>
-      <span class="_cell"></span>
-      <span class="_cell"></span>
-      <span class="_cell"></span>
       <span class="_cell"></span>
     </div>
   </section>
@@ -147,24 +156,20 @@
     <span class="_num js-gauge-sg-num">0</span>
     <div class="index_super-bar js-gauge-sg" role="meter" aria-label="P2 絕招量條" aria-valuemin="0" aria-valuemax="30000" aria-valuenow="0">
       <span class="_cell"></span>
-      <span class="_cell"></span>
-      <span class="_cell"></span>
-      <span class="_cell"></span>
-      <span class="_cell"></span>
     </div>
   </section>
 
-  <!-- 升級樹（roguelike.js）：P2 被打倒時出現，點一條線或按 1 ~ 4 選；內容由 JS 產生 -->
-  <section id="cardPick" class="index_cards" aria-labelledby="cardPickTitle" hidden>
-    <h2 id="cardPickTitle" class="index_cards-title js-cards-title"></h2>
-    <div class="index_tree js-cards-list"></div>
-  </section>
+  <!-- 回合字幕（round.js）：畫面中間的 Ready → Fight、You Win -->
+  <p id="announce" class="index_announce" aria-live="assertive" hidden></p>
 
-  <!-- P1 被打倒的結算（roguelike.js gameOver）：止步層數 + 評價，按「重新開始」（或 Enter）從第 1 層重來 -->
-  <section id="gameOver" class="index_cards index_over" role="dialog" aria-modal="true" aria-labelledby="gameOverRank" hidden>
-    <p class="index_over-stage js-over-stage"></p>
-    <h2 id="gameOverRank" class="index_over-rank js-over-rank"></h2>
-    <button class="index_over-restart js-over-restart" type="button">重新開始</button>
+  <!-- P1 被打倒（round.js lose）：從頭開始 = 電腦難度回到 Lv 1；再接再勵 = 難度不變再打一局 -->
+  <section id="roundLose" class="index_cards index_over" role="dialog" aria-modal="true" aria-labelledby="roundLoseTitle" hidden>
+    <h2 id="roundLoseTitle" class="index_over-rank">You Lose</h2>
+    <div class="index_menu-list">
+      <button class="index_over-restart index_menu-btn" type="button" data-choice="restart">從頭開始</button>
+      <button class="index_over-restart index_menu-btn" type="button" data-choice="retry">再接再勵</button>
+    </div>
+    <p class="index_menu-hint">W / S 選擇、F 確定</p>
   </section>
 
   <!--
@@ -189,12 +194,13 @@
       <header class="index_moves-head">
         <h2 id="moveListTitle" class="_title">招式表</h2>
         <p class="_name js-moves-name"></p>
-        <ul class="_legend js-moves-legend"></ul>
         <button class="_close js-moves-close" type="button" aria-label="返回主選單">返回</button>
+        <!-- 分頁頁籤：moveList.js 產生（招式按鍵 / 普通攻擊・動力系統 / 連擊 / 超必殺） -->
+        <nav class="_tabs js-moves-tabs" role="tablist" aria-label="招式表分頁"></nav>
       </header>
       <div class="index_moves-body js-moves-body"></div>
     </div>
-    <p class="index_menu-hint">W / S 捲動、F 或 Esc 返回</p>
+    <p class="index_menu-hint">A / D 換頁、W / S 捲動、F 或 Esc 返回</p>
   </section>
 
   <!-- 互動提示：自由模式靠近可以坐下的物件時，顯示在物件上方（sitSpot.js 寫入 --x / --y 與文字） -->

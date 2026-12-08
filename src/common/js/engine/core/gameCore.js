@@ -30,7 +30,7 @@ import { CameraDrag } from '../camera/cameraDrag.js'
  *   skipCameraCollision() → 這個畫面鏡頭不用避開物體（例如第一人稱）
  *   getShadowFocus() → Vector3：影子範圍的中心（例如鏡頭跟隨的人）；沒給 = 原點
  *   onSceneModel(model, entry)、onPropsChange(props)：場景模型 / 物件換好時
- *   onLoadStart(name)、onProgress(event, name)、onLoadEnd(name)：場景模型載入進度
+ *   onLoadStart(name, model)、onProgress(event, name, model)、onLoadEnd(name)：場景模型載入進度（model = 模型網址）
  */
 export class GameCore {
   constructor(options) {
@@ -165,8 +165,8 @@ export class GameCore {
       onMaterial: material => this.sky.patchMaterial(material),
       onModelChange: (model, entry) => h.onSceneModel?.(model, entry),
       onPropsChange: props => h.onPropsChange?.(props),
-      onLoadStart: name => h.onLoadStart?.(name),
-      onProgress: (e, name) => h.onProgress?.(e, name),
+      onLoadStart: (name, model) => h.onLoadStart?.(name, model),
+      onProgress: (e, name, model) => h.onProgress?.(e, name, model),
       onLoadEnd: name => h.onLoadEnd?.(name),
     })
 

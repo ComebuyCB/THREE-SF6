@@ -320,7 +320,7 @@ export class Fighter {
     return this.state === 'dead'
   }
 
-  /** 死亡動畫播完（倒在地上）：roguelike 在這時出牌 */
+  /** 死亡動畫播完（倒在地上）：回合流程在這時判定輸贏 */
   get isDeathDone() {
     return this.state === 'dead' && this.stateFrame >= this.stateLength - 1
   }
@@ -641,7 +641,7 @@ export class Fighter {
     const isHitActive = this.isHitActive()
     const activeBones = this._getActiveHitBones()
     const move = this.getCurrentMove()
-    const radius = move?.hitRadius ?? this.hitRadius
+    const radius = this._getHitRadius(move)
     const scaleY = move?.hitScaleY ?? 1
     this.hitParts.forEach(part => {
       part.bone.getWorldPosition(part.sphere.center)
@@ -745,6 +745,17 @@ export class Fighter {
     if (this.moves[this.currentMove].chainMirror) this.nextMirror = !this.isMirrored // 下一次同招換手
     // repeatOnHit 的招式：最後一次才打飛
     return !!move.launch && this.isLastHit(index, count)
+  }
+
+  /** 整招總共幾下：每次的段數 × repeatOnHit 次數（絕招平均分配傷害 / 削 DG 用） */
+  getTotalHits() {
+    const move = this.moves[this.currentMove]
+    return this._getHitWindow().count * (move?.repeatOnHit ? move.repeatOnHit.times ?? 2 : 1)
+  }
+
+  /** 這一下是整招的第幾下（0 起算，repeatOnHit 接著前幾次往後算） */
+  getHitIndex(index = this.hitWindow) {
+    return ((this.passCount ?? 1) - 1) * this._getHitWindow().count + Math.max(0, index)
   }
 
   /** 這一段是不是整招的第 1 下（repeatOnHit 只算第一次的第一段） */
@@ -1212,6 +1223,19 @@ export class Fighter {
     } else if (this.state === 'down' && this.stateFrame === this.flyFrames) {
       this._play('getUp', true)
     }
+  }
+
+  /**
+   * 目前這一段的攻擊判定球半徑：招式的 hitRadii（每段個別，陣列或 { 段: 半徑, last: 半徑 }）→ hitRadius → 人物的 hitRadius
+   */
+  _getHitRadius(move) {
+    const own = move?.hitRadii
+    if (own) {
+      const { index, count } = this._getHitWindow()
+      const radius = own[index] ?? (index === count - 1 ? own.last : undefined)
+      if (radius >= 0) return radius
+    }
+    return move?.hitRadius ?? this.hitRadius
   }
 
   /** 目前招式的攻擊判定骨頭；noRearHand 的招式拿掉往前方向後面那隻手 */
@@ -1887,7 +1911,8 @@ export class Fighter {
     // 已經預約了攻擊 / TC：在它出來之前按絕招 / 動力衝擊都可以改成它（不限預約時段）
     if (this.state === 'attack' && this.chainKey && this.getPriority(button) > 0 && this.actions[button]) return button
     if (!button || !this._inQueueWindow()) return null
-    const derive = this._getDerives().find(d => d.by.includes(button))
+    // 衍生（TC）只在攻擊判定 + 收招前 chainLate 幀（預設 5）內按才算（見 _inQueueWindow 的 isDerive），超過就不衍生
+    const derive = this._inQueueWindow(true) ? this._getDerives().find(d => d.by.includes(button)) : null
     const canReserve = this.getCurrentMove().chainCancel || this.getPriority(button) > 0
     const key = derive?.to ?? (canReserve ? button : null)
     return this.actions[key] ? key : null
@@ -1928,14 +1953,19 @@ export class Fighter {
     return derive?.on === 'hit' ? this.hitConfirmed : this.connected
   }
 
-  /** 預約時段：攻擊判定第 1 幀的前 chainEarly 幀 ~ 攻擊判定最後 1 幀（幀數表編號）；碰到對手後（打中 / 被防禦）延長到這招結束 */
-  _inQueueWindow() {
+  /**
+   * 預約時段：攻擊判定第 1 幀的前 chainEarly 幀 ~ 攻擊判定最後 1 幀（幀數表編號）
+   * 碰到對手後（打中 / 被防禦）：一般預約（chainCancel、衝刺取消）延長到這招結束；
+   * 衍生（isDerive，TC）只延長到收招的前 chainLate 幀（沒填 = 5），之後按就不衍生
+   */
+  _inQueueWindow(isDerive = false) {
     const move = this.getCurrentMove()
     if (!move || move.hits || !(move.chainCancel || this._getDerives().length)) return false
     const firstActive = move.startup + 1
-    const lastActive = this.connected ? this.stateLength : this.stateLength - (move.recovery - this.recoveryCut)
+    const activeEnd = this.stateLength - (move.recovery - this.recoveryCut) // 攻擊判定最後 1 幀
+    const lastFrame = !this.connected ? activeEnd : isDerive ? activeEnd + (move.chainLate ?? 5) : this.stateLength
     const frame = this.moveFrame
-    return frame >= firstActive - (move.chainEarly ?? 5) && frame <= lastActive
+    return frame >= firstActive - (move.chainEarly ?? 5) && frame <= lastFrame
   }
 
   /** 有預約、而且達成觸發條件：收招少 chainCancel（衍生 = 衍生招式的 cut）幀（只縮一次，攻擊判定幀不變） */

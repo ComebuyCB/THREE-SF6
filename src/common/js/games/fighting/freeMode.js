@@ -1535,6 +1535,15 @@ class PlaneSpace {
     attacker.pushVelocity = -side * (distance - room) * KNOCK_DECAY
   }
 
+  /** target 往背後（攻擊方 → target 的方向）到場景物體還有多遠，最多 distance */
+  wallRoom(attacker, target, distance) {
+    const dir = target.model.position.clone().sub(attacker.model.position).setY(0)
+    if (!distance || dir.lengthSq() < 1e-8) return distance
+    const fm = this.fm
+    const hit = fm.terrain.castWall(target.model.position, dir.normalize().multiplyScalar(distance))
+    return hit ? Math.min(distance, Math.max(0, hit.distance - fm.terrain.radius)) : distance
+  }
+
   /** a、b 重疊時分開：a 退 rateA、b 退其餘（都會擋牆） */
   _push(a, b, rateA) {
     if (a.isPassing || b.isPassing) return

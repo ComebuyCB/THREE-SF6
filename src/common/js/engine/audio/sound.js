@@ -16,6 +16,7 @@ const SYNTHS = {
  * 瀏覽器規定要使用者操作過才能出聲，第一次按鍵 / 點擊時自動解鎖
  * files 每個音效給網址，或 { url, volume } 個別調整音量（再乘上總音量）
  * 循環播放（環境聲、天氣聲，setLoop）：音量平滑變過去（淡入淡出），降到 0 後停止；stopAll / stopGroup 不會停掉它
+ * 分頁切到背景（看不見，遊戲也停住）：音效直接停掉（不接著播），循環聲先靜音，回來後恢復音量
  */
 export class Sound {
   constructor(options) {
@@ -47,6 +48,7 @@ export class Sound {
     this.loops = {} // name → { source, gain, stopTimer }：循環播放中
     this.loopTargets = {} // name → { level, fade }：最後要求的音量（還沒解鎖 / 還沒載入時先記著）
     this.isPaused = false // setPaused：整個音訊暫停（播放中的音效、循環聲停在原地，恢復後接著播）
+    this.isHidden = document.hidden // 分頁在背景（看不見）：音效停掉、總音量 0
 
     // 5. init
     this.init()
@@ -60,16 +62,25 @@ export class Sound {
       this._load(name, url)
     })
 
-    const unlock = () => {
-      if (this.ctx.state !== 'suspended' || this.isPaused) return // 暫停中（setPaused）不因為按鍵就恢復
-      // 解鎖後補上還在等的循環播放（例如一開始就是雨天）
-      this.ctx.resume().then(() => this._applyLoops())
-    }
+    const unlock = () => this.unlock()
     window.addEventListener('keydown', unlock)
     window.addEventListener('pointerdown', unlock)
+    // 切到背景：播放中的音效停掉；循環聲（環境、天氣）靜音，回來恢復音量（之後有 BGM 再改成暫停 / 接著播）
+    document.addEventListener('visibilitychange', () => {
+      this.isHidden = document.hidden
+      if (this.isHidden) this.stopAll()
+      this.setVolume(this.volume)
+    })
   }
 
   // public
+
+  /** 解鎖出聲（要在使用者按鍵 / 點擊時呼叫）；一般會自動解鎖，攔下按鍵的地方（例如開始畫面）要自己呼叫 */
+  unlock() {
+    if (this.ctx.state !== 'suspended' || this.isPaused) return // 暫停中（setPaused）不因為按鍵就恢復
+    // 解鎖後補上還在等的循環播放（例如一開始就是雨天）
+    this.ctx.resume().then(() => this._applyLoops())
+  }
 
   /**
    * @param {number} delay 延遲幾秒播放（現實時間）
@@ -208,9 +219,10 @@ export class Sound {
     this.ctx.resume().then(() => this._applyLoops()).catch(() => {})
   }
 
+  /** 總音量；分頁在背景時實際輸出 0（記著 volume，回來再套用） */
   setVolume(volume) {
     this.volume = volume
-    this.gain.gain.value = volume
+    this.gain.gain.value = this.isHidden ? 0 : volume
   }
 
   // internal

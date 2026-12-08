@@ -4,7 +4,7 @@
  * - 攻擊：只在打得到的距離出拳（依距離選輕 / 中 / 重），對手收招破綻時反擊，偶爾直接放絕招
  * - 防禦：對手出招時，經過反應時間後有一定機率防禦
  * - 連段：拳打中（不是被防禦）後照 combos 的路線接下去：拳 → 拳（攻擊取消）→ 0（衝刺取消）→ … → 絕招
- * - 難度：setLevel('easy' | 'normal' | 'hard' | 'expert')，見 AI_LEVELS
+ * - 難度：setLevel('Lv1' ~ 'Lv5')，見 AI_LEVELS
  */
 
 /**
@@ -62,34 +62,45 @@ const toList = item => (Array.isArray(item) ? item : [item])
  *   counterPoke：截擊。對手出慢的拳（例如重拳）時，算對手還有幾幀出判定；自己更快的拳（輕 / 中）來得及先打到、距離也夠，就直接出拳打斷
  *   whiffSuper：對手揮空時，算收招還剩幾幀；whiffSuperMove（閃身步）從按下到打到來得及，就用它反擊
  *   diCounterRate：看到對手出動力衝擊，反應時間後也出動力衝擊反擊的機率（DG 要夠）
+ *   rawDiRate：中立時在中距離（rawDiRange）主動出動力衝擊的機率（每次做走位決定時骰一次，DG 要夠；gaugeAware 會多留 2 格 DG 給衝刺取消）
  *   reversal：被壓制（短時間內連續防禦 pressureBlocks 次）時用無敵絕招 reversalMove（狗熊哆嗦毛）反打：
  *     - 看準時機（reversalRate）：對手下一招的攻擊判定會落在無敵時間內才放
  *     - 無條件（reversalRandomRate）：連防到第 pressureBlocks 次、一能動就直接放，不管時機（可能被擋 / 揮空）
  */
 const WINDOWS = { light: [0, 1.4], medium: [1.4, 1.6], heavy: [1.6, 1.8] }
+// 電腦難度（Lv1 ~ Lv5，回合打贏一局 +1）：沒寫到的設定照 FighterAI 的預設（= Lv3）
 export const AI_LEVELS = {
-  easy: {
-    name: '簡單',
+  // Lv1：只會前後走、跳，不出招、不防禦、不衝刺（passive）
+  Lv1: {
+    name: 'Lv1',
+    passive: true,
+    jumpInRate: 0.15,
+  },
+  Lv2: {
+    name: 'Lv2',
     comboDropRate: 0.25,
     guardRate: 0.5,
     diCounterRate: 0.1,
+    rawDiRate: 0.01,
     reaction: [10, 18]
   },
-  normal: { name: '中等' },
-  hard: {
-    name: '進階',
+  Lv3: { name: 'Lv3' },
+  Lv4: {
+    name: 'Lv4',
     guardRate: 0.8,
     diCounterRate: 0.5,
+    rawDiRate: 0.025,
     reaction: [6, 12],
     attackWindows: WINDOWS,
     antiAir: true,
     blockSafety: true,
     gaugeAware: true,
   },
-  expert: {
-    name: '困難',
+  Lv5: {
+    name: 'Lv5',
     guardRate: 0.95,
     diCounterRate: 0.7,
+    rawDiRate: 0.03,
     reaction: [4, 8],
     attackWindows: WINDOWS,
     whiffPunish: true,
@@ -136,10 +147,13 @@ export class FighterAI {
       pressureFrames: 150,
       reversalRate: 0.3, // reversal：被壓制時，看準對手前搖用無敵絕招反打的機率（每次對手出招判斷一次）
       reversalRandomRate: 0.3, // reversal：連續防禦到第 pressureBlocks 次、一能動就不管時機直接放的機率
+      rawDiRange: [1, 2.2], // rawDiRate：主動出動力衝擊的距離（兩人中心距離，公尺；動力衝擊前搖會往前衝 1 公尺）
       airToAirRate: 0.35, // antiAir：對手跳過來時，自己也跳起來空中迎擊的機率（其餘在地面等落地出拳）
-      // 以下是難度相關（見 AI_LEVELS），預設 = 中等
+      // 以下是難度相關（見 AI_LEVELS），預設 = Lv3
+      passive: false, // 只走位、跳（不出招、不防禦、不衝刺），Lv1 用
       comboDropRate: 0,
       diCounterRate: 0.3,
+      rawDiRate: 0.02,
       attackWindows: null,
       whiffPunish: false,
       dodgeGrab: false,
@@ -168,7 +182,7 @@ export class FighterAI {
     // 2. assign public config
     Object.assign(this, def)
     this.baseConfig = { ...def } // 難度沒寫到的設定回到這裡
-    this.level = 'normal'
+    this.level = 'Lv3'
 
     // 4. setup runtime state
     this.reset()
@@ -181,7 +195,8 @@ export class FighterAI {
     const preset = AI_LEVELS[level]
     if (!preset) return
     const { name, ...config } = preset
-    Object.keys(AI_LEVELS.expert).concat('comboDropRate').forEach(k => { if (k !== 'name') this[k] = this.baseConfig[k] })
+    // 所有難度寫到的設定先回到預設，換難度時才不會留著上一個難度的值
+    new Set(Object.values(AI_LEVELS).flatMap(Object.keys)).forEach(k => { if (k !== 'name') this[k] = this.baseConfig[k] })
     Object.assign(this, config)
     this.level = level
   }
@@ -214,6 +229,13 @@ export class FighterAI {
    *   move / dash 是世界座標方向
    */
   think(self, opp, stageHalfWidth = 6) {
+    const out = this._decide(self, opp, stageHalfWidth)
+    // passive（Lv1）：照常走位、跳，其他按鍵都拿掉（後退本來就算防禦，這裡不另外按防禦）
+    return this.passive ? { ...out, attack: null, rush: false, dash: 0, guard: false } : out
+  }
+
+  /** think 的本體：照難度設定決定這一幀的按鍵 */
+  _decide(self, opp, stageHalfWidth) {
     this.frame++
     const out = { move: 0, attack: null, rush: false, dash: 0, jump: false, guard: false }
     const toward = Math.sign(opp.x - self.x) || self.facingSign
@@ -428,6 +450,16 @@ export class FighterAI {
 
   // internal
 
+  /** 現在能不能主動出動力衝擊：有這招、距離在 rawDiRange 內、DG 夠（gaugeAware 多留 2 格給衝刺取消） */
+  _canRawDI(self, dist) {
+    const cost = self.moves.DI?.dgCost
+    const [near, far] = this.rawDiRange
+    if (!cost || dist < near || dist > far) return false
+    const gauge = this.getGauges()?.self
+    if (!gauge) return true
+    return gauge.dg >= cost + (this.gaugeAware ? gauge.barSize * 2 : 0)
+  }
+
   /** 剛開始一個新招式：上一幀不是出招，或換了招式，或同一招從頭開始（連打） */
   _isNewMove(fighter, who) {
     const prev = this.prev[who]
@@ -443,6 +475,12 @@ export class FighterAI {
       this.plan = { move, until: this.frame + randInt(min, max) }
     }
     const r = Math.random()
+
+    // 偶爾主動出動力衝擊（中距離、DG 夠）
+    if (this._canRawDI(self, dist) && Math.random() < this.rawDiRate) {
+      out.attack = 'DI'
+      return hold(0, 30, 45)
+    }
 
     // 出拳距離內
     const attack = this._pickAttack(dist)
@@ -623,7 +661,7 @@ export class FighterAI {
       combo.step++
       combo.key = null
     }
-    // 簡單難度：每往下一步有 comboDropRate 機率直接放棄連段
+    // Lv2：每往下一步有 comboDropRate 機率直接放棄連段
     if (combo.step !== prevStep && Math.random() < this.comboDropRate) {
       this.combo = null
       return false

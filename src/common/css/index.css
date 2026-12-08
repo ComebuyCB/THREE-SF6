@@ -1,6 +1,7 @@
 html, body { height: 100%; margin: 0; }
 
-body { overflow: hidden; background: #1b1d22; color: #fff; font-family: system-ui, sans-serif; }
+:root { --font-base: "Noto Sans TC", system-ui, sans-serif; } /* 字型：Noto Sans TC（index.html 載入 300 ~ 600） */
+body { overflow: hidden; background: #1b1d22; color: #fff; font-family: var(--font-base); }
 
 :root {
   --hud-top: 72px; /* 上方血量 / 動力槽佔用的高度：幀數表、控制台從這裡往下放 */
@@ -18,23 +19,33 @@ body { overflow: hidden; background: #1b1d22; color: #fff; font-family: system-u
 /* GUI「介面顯示」取消勾選的區塊 */
 .is_uiHide { display: none !important; }
 
-.index_loading { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .7); transition: opacity .3s ease; }
+.index_loading { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; background: #000; transition: opacity .3s ease; }
 .index_loading.is_hide { opacity: 0; pointer-events: none; }
-.index_loading-text { margin: 0; font-size: 18px; }
+.index_loading-box { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 0 20px; text-align: center; }
+.index_loading-title { margin: 0 0 12px; color: #ffd23f; font-size: clamp(32px, 6vw, 64px); font-weight: 600; font-style: italic; letter-spacing: .06em; text-shadow: 0 3px 0 #b3361f, 0 0 20px rgba(255, 120, 40, .5); }
+.index_loading-text { margin: 0; font-size: 20px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.index_loading-task { min-height: 1.5em; margin: 0; font-size: 13px; color: rgba(255, 255, 255, .65); }
+.index_loading-start { display: none; margin: 0; font-size: 20px; font-weight: 500; animation: index_loadingBlink 1.2s ease-in-out infinite; }
+/* 載入完、等開始（is_ready）：進度兩行換成「按任意鍵開始...」 */
+.index_loading.is_ready { cursor: pointer; }
+.index_loading.is_ready .index_loading-text,
+.index_loading.is_ready .index_loading-task { display: none; }
+.index_loading.is_ready .index_loading-start { display: block; }
+@keyframes index_loadingBlink { 50% { opacity: .35; } }
 
 /* 互動提示（F 坐下 / 起身）：物件上方，位置由 sitSpot.js 寫入 --x / --y（畫面百分比） */
 .index_prompt { --x: 50%; --y: 50%; position: fixed; top: var(--y); left: var(--x); z-index: 6; display: flex; align-items: center; gap: 6px; margin: 0; padding: 4px 10px 4px 4px; translate: -50% -100%; background: rgba(0, 0, 0, .6); border: 1px solid rgba(255, 170, 90, .7); border-radius: 999px; color: #fff; font-size: 14px; box-shadow: 0 0 12px rgba(255, 140, 60, .5); pointer-events: none; }
 .index_prompt[hidden] { display: none; }
 .index_prompt.is_disabled { border-color: rgba(255, 255, 255, .3); color: rgba(255, 255, 255, .6); box-shadow: none; }
 .index_prompt.is_disabled > ._key { background: #777; }
-.index_prompt > ._key { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; background: #ffb066; border-radius: 50%; color: #1b1d22; font: 700 13px system-ui, sans-serif; }
+.index_prompt > ._key { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; background: #ffb066; border-radius: 50%; color: #1b1d22; font: 700 13px var(--font-base); }
 
 /* 畫面下方中間：操作說明 (?)、除錯 (bug) 按鈕；小視窗打開在按鈕列上方、置中（[hidden] 時收起）；疊在 lil-gui（z-index 1001）上面 */
 .index_dock { position: fixed; bottom: 12px; left: 50%; z-index: 1002; display: flex; gap: 8px; translate: -50% 0; }
 /* 依模式切換內容：data-mode="fight" 只在格鬥模式、"free" 只在自由模式顯示 */
 .index_dock:not(.is_free) [data-mode="free"],
 .index_dock.is_free [data-mode="fight"] { display: none; }
-.index_help-toggle { display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; background: rgba(0, 0, 0, .6); border: 1px solid rgba(255, 255, 255, .35); border-radius: 50%; color: #fff; font: 700 18px/1 system-ui, sans-serif; cursor: pointer; }
+.index_help-toggle { display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; background: rgba(0, 0, 0, .6); border: 1px solid rgba(255, 255, 255, .35); border-radius: 50%; color: #fff; font: 700 18px/1 var(--font-base); cursor: pointer; }
 .index_help-toggle:hover,
 .index_help-toggle[aria-expanded="true"] { background: rgba(255, 255, 255, .2); }
 .index_help-panel { position: absolute; bottom: calc(100% + 8px); left: 50%; box-sizing: border-box; width: max-content; max-width: calc(100vw - 24px); max-height: calc(100vh - var(--hud-top) - 60px); padding: 10px 12px; overflow-y: auto; background: rgba(0, 0, 0, .78); border-radius: 8px; }
@@ -154,11 +165,13 @@ body { overflow: hidden; background: #1b1d22; color: #fff; font-family: system-u
 /*
  * 血量與動力槽（DG）：畫面上方，血條靠左右兩側、DG 靠畫面中間；P2 整塊左右鏡像
  * 血量從外側往中間扣（剩下的血靠中間），虛血（WL）是剩下血量最外側的白色部分
- * 數值由 hud.js 寫入 CSS 變數：--hp、--wl（0 ~ 1，佔血條全長的比例）、每格 --fill（0 ~ 1）
+ * 連段傷害（_dmg）：這次連段扣掉的血，接在剩下血量外側畫成紅色，連段結束就消失
+ * 數值由 hud.js 寫入 CSS 變數：--hp、--wl、--dmg（0 ~ 1，佔血條全長的比例）、每格 --fill（0 ~ 1）
  */
 .index_status { --hp-clr: #ffd23f; --dg-clr: #3ddc6b; position: fixed; top: 12px; left: 12px; z-index: 5; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; width: min(calc(50vw - 12px - var(--hud-gap) / 2 - 6px), 820px); pointer-events: none; }
 .index_status.is_p2 { left: auto; right: 12px; scale: -1 1; }
-.index_status-hp { --hp: 1; --wl: 0; position: relative; box-sizing: border-box; width: 100%; height: 26px; overflow: hidden; background: var(--gauge-bg); border: 2px solid var(--gauge-bd); border-radius: 3px; }
+.index_status-hp { --hp: 1; --wl: 0; --dmg: 0; position: relative; box-sizing: border-box; width: 100%; height: 26px; overflow: hidden; background: var(--gauge-bg); border: 2px solid var(--gauge-bd); border-radius: 3px; }
+.index_status-hp > ._dmg { position: absolute; top: 0; bottom: 0; right: calc(var(--hp) * 100%); width: calc(var(--dmg) * 100%); background: linear-gradient(#ff8a7a, #e0302e); }
 .index_status-hp > ._fill { position: absolute; top: 0; right: 0; bottom: 0; width: calc(var(--hp) * 100%); background: linear-gradient(#ffe680, var(--hp-clr)); }
 .index_status-hp > ._wl { position: absolute; top: 0; bottom: 0; left: calc((1 - var(--hp)) * 100%); width: calc(var(--wl) * 100%); background: #fff; }
 /* DG 那一列：外側是角色名字（+ AI 紅點），內側是 DG；P2 整塊鏡像，名字再翻回來 */
@@ -166,6 +179,7 @@ body { overflow: hidden; background: #1b1d22; color: #fff; font-family: system-u
 .index_status-info { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0; font-size: 14px; font-weight: 800; font-style: italic; letter-spacing: .04em; text-shadow: 0 1px 2px #000; white-space: nowrap; }
 .index_status.is_p2 .index_status-info { scale: -1 1; }
 .index_status-info > ._name { overflow: hidden; text-overflow: ellipsis; }
+.index_status-info > ._level { flex: none; color: #ffd23f; font-variant-numeric: tabular-nums; }
 .index_status-info > ._ai { display: none; flex: none; width: 10px; height: 10px; background: #ff3344; border-radius: 50%; box-shadow: 0 0 6px #ff3344; animation: index_aiBlink 1s steps(2, jump-none) infinite; }
 .index_status.is_ai .index_status-info > ._ai { display: block; }
 @keyframes index_aiBlink {
@@ -185,42 +199,15 @@ body { overflow: hidden; background: #1b1d22; color: #fff; font-family: system-u
 .index_comboDebug > ._col > dt { opacity: .7; }
 .index_comboDebug > ._col > dd { margin: 0; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
 
-/* 升級樹（roguelike.js）：P2 被打倒時蓋在畫面上，選完收起（[hidden]）；.index_cards 是全畫面遮罩，結算、主選單也用 */
-.index_cards { position: fixed; inset: 0; z-index: 1003; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; padding: 16px; background: rgba(0, 0, 0, .6); }
+/* 全畫面遮罩（[hidden] 收起）：P1 被打倒的選單、主選單、招式表共用 */
+.index_cards { position: fixed; inset: 0; z-index: 1003; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; overflow: auto; padding: 16px; background: rgba(0, 0, 0, .6); }
 .index_cards[hidden] { display: none; }
 .index_cards-title { margin: 0; font-size: 24px; font-style: italic; color: #ffd23f; text-align: center; text-shadow: 0 2px 0 #b3361f; }
-.index_cards { overflow: auto; }
-.index_tree { --line: rgba(255, 255, 255, .25); --on: #ffd23f; position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 200px)); gap: 16px; padding-top: 28px; }
-/* 從根往四條線分岔：橫線連到第一欄、最後一欄的中間，每欄往下接一小段（_line::before） */
-.index_tree::before { content: ''; position: absolute; top: 10px; left: calc((100% - 48px) / 8); right: calc((100% - 48px) / 8); height: 2px; background: var(--line); }
-.index_tree-line { position: relative; display: flex; flex-direction: column; gap: 12px; box-sizing: border-box; min-width: 0; padding: 14px; background: linear-gradient(#2b2f3a, #1a1c22); border: 2px solid rgba(255, 255, 255, .3); border-radius: 12px; color: #fff; font: inherit; text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
-.index_tree-line::before { content: ''; position: absolute; top: -20px; left: 50%; width: 2px; height: 18px; background: var(--line); }
-.index_tree-line:hover,
-.index_tree-line:focus-visible { border-color: var(--on); outline: none; }
-.index_tree-line:disabled { border-color: rgba(255, 255, 255, .15); cursor: not-allowed; opacity: .6; }
-.index_tree-line > ._head { display: flex; align-items: center; gap: 8px; }
-.index_tree-line > ._head > ._key { display: flex; flex: none; align-items: center; justify-content: center; width: 26px; height: 26px; background: rgba(255, 255, 255, .15); border-radius: 50%; font-weight: 700; }
-.index_tree-line > ._head > ._title { flex: 1; min-width: 0; font-size: 17px; line-height: 1.2; color: var(--on); }
-.index_tree-line > ._head > ._level { flex: none; font-size: 12px; color: rgba(255, 255, 255, .7); font-variant-numeric: tabular-nums; }
-.index_tree-line > ._nodes { display: flex; flex-direction: column; gap: 12px; }
-.index_tree-line > ._nodes > ._node { position: relative; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; line-height: 1.2; color: rgba(255, 255, 255, .5); text-align: center; }
-.index_tree-line > ._nodes > ._node + ._node::before { content: ''; position: absolute; bottom: 100%; left: 50%; width: 2px; height: 12px; background: var(--line); }
-.index_tree-line > ._nodes > ._node.is_on { background: rgba(255, 210, 63, .25); border-color: var(--on); color: var(--on); }
-.index_tree-line > ._nodes > ._node.is_on + ._node::before { background: var(--on); }
-.index_tree-line > ._nodes > ._node.is_next { border: 1px dashed var(--on); color: #fff; }
-.index_tree-line > ._nodes > ._node.is_more { border-color: transparent; }
-.index_tree-line > ._desc { margin-top: auto; font-size: 13px; line-height: 1.5; color: rgba(255, 255, 255, .85); }
-@media (max-width: 720px) {
-  .index_tree { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .index_tree::before,
-  .index_tree-line::before { display: none; }
-}
 
-/* 結算（P1 被打倒）：沿用升級牌的全畫面遮罩 */
+/* P1 被打倒的選單（round.js）：從頭開始 / 再接再勵，按鈕跟主選單一樣直排（.index_menu-list、.index_menu-btn） */
 .index_over { background: rgba(0, 0, 0, .75); }
-.index_over-stage { margin: 0; font-size: 18px; color: rgba(255, 255, 255, .8); }
 .index_over-rank { margin: 0; font-size: 56px; font-weight: 900; font-style: italic; letter-spacing: .1em; color: #ffd23f; text-shadow: 0 3px 0 #b3361f, 0 0 16px rgba(255, 120, 40, .6); }
-.index_over-restart { padding: 10px 32px; background: #ffd23f; border: 0; border-radius: 999px; color: #1b1d22; font: 700 18px/1.2 system-ui, sans-serif; cursor: pointer; }
+.index_over-restart { padding: 10px 32px; background: #ffd23f; border: 0; border-radius: 999px; color: #1b1d22; font: 700 18px/1.2 var(--font-base); cursor: pointer; }
 .index_over-restart:hover,
 .index_over-restart:focus-visible { background: #ffe680; outline: 2px solid #fff; outline-offset: 2px; }
 
@@ -228,7 +215,7 @@ body { overflow: hidden; background: #1b1d22; color: #fff; font-family: system-u
 .index_tint { position: fixed; inset: 0; z-index: 4; pointer-events: none; }
 .index_tint > ._layer { --clr: transparent; position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 45%, color-mix(in srgb, var(--clr) 35%, transparent) 75%, var(--clr) 120%); opacity: 0; }
 
-/* 主選單（Esc）：沿用升級牌的全畫面遮罩與結算的按鈕樣式，按鈕直排同寬 */
+/* 主選單（Esc）：沿用全畫面遮罩與選單的按鈕樣式，按鈕直排同寬 */
 .index_menu { background: rgba(0, 0, 0, .75); }
 .index_menu-list { display: flex; flex-direction: column; gap: 12px; width: min(100%, 280px); }
 .index_menu-btn { width: 100%; opacity: .6; transition: opacity .1s, scale .1s; }
@@ -238,18 +225,39 @@ body { overflow: hidden; background: #1b1d22; color: #fff; font-family: system-u
 .index_menu-btn.is_active { opacity: 1; background: #ffe680; outline: 2px solid #fff; outline-offset: 2px; scale: 1.04; }
 .index_menu-hint { margin: 0; font-size: 13px; color: rgba(255, 255, 255, .6); }
 
-/* 招式表（主選單 → 招式表，moveList.js）：左欄普通攻擊 / 連擊 / 動力系統，右欄超必殺 */
+/* 招式表（主選單 → 招式表，moveList.js）：不捲動，分頁顯示（招式按鍵 / 普通攻擊・動力系統 / 連擊 / 超必殺） */
 .index_moves { --gold: #ffd23f; --edge: rgba(255, 210, 63, .35); gap: 10px; background: radial-gradient(ellipse at top, rgba(70, 40, 110, .75), rgba(0, 0, 0, .88) 70%); }
-.index_moves-panel { display: flex; flex-direction: column; box-sizing: border-box; width: min(1120px, 100%); min-height: 0; max-height: calc(100vh - 70px); overflow: hidden; background: linear-gradient(160deg, rgba(36, 39, 52, .97), rgba(18, 19, 26, .97)); border: 1px solid var(--edge); border-radius: 14px; box-shadow: 0 20px 60px rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .08); }
+.index_moves-panel { display: flex; flex-direction: column; box-sizing: border-box; width: min(1120px, 100%); height: min(640px, calc(100vh - 70px)); overflow: hidden; background: linear-gradient(160deg, rgba(36, 39, 52, .97), rgba(18, 19, 26, .97)); border: 1px solid var(--edge); border-radius: 14px; box-shadow: 0 20px 60px rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .08); }
 .index_moves-head { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 14px 20px; background: linear-gradient(90deg, rgba(255, 210, 63, .16), transparent 60%); border-bottom: 1px solid var(--edge); }
 .index_moves-head > ._title { margin: 0; color: var(--gold); font-size: 28px; font-weight: 900; font-style: italic; letter-spacing: .06em; text-shadow: 0 2px 0 #b3361f; }
 .index_moves-head > ._name { margin: 0; font-size: 15px; font-weight: 700; font-style: italic; color: rgba(255, 255, 255, .75); }
-.index_moves-head > ._legend { display: flex; flex: 1; flex-wrap: wrap; justify-content: flex-end; gap: 6px 14px; margin: 0; padding: 0; font-size: 12px; color: rgba(255, 255, 255, .75); list-style: none; }
-.index_moves-head > ._legend > li { display: flex; align-items: center; gap: 5px; }
-.index_moves-head > ._close { padding: 6px 18px; background: transparent; border: 1px solid var(--gold); border-radius: 999px; color: var(--gold); font: 700 14px system-ui, sans-serif; cursor: pointer; }
+.index_moves-head > ._close { margin-left: auto; padding: 6px 18px; background: transparent; border: 1px solid var(--gold); border-radius: 999px; color: var(--gold); font: 700 14px var(--font-base); cursor: pointer; }
 .index_moves-head > ._close:hover,
 .index_moves-head > ._close:focus-visible { background: var(--gold); color: #1b1d22; outline: 0; }
-.index_moves-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; min-height: 0; padding: 6px 20px 20px; overflow: auto; scrollbar-color: var(--edge) transparent; scrollbar-width: thin; }
+.index_moves-head > ._tabs { display: flex; flex-basis: 100%; flex-wrap: wrap; gap: 8px; }
+.index_moves-head > ._tabs > ._tab { display: flex; align-items: center; gap: 6px; padding: 5px 16px 5px 6px; background: rgba(255, 255, 255, .06); border: 1px solid var(--edge); border-radius: 999px; color: rgba(255, 255, 255, .7); font: 700 14px var(--font-base); cursor: pointer; }
+.index_moves-head > ._tabs > ._tab > b { display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; background: rgba(255, 255, 255, .12); border-radius: 50%; font-size: 12px; }
+.index_moves-head > ._tabs > ._tab:hover { background: rgba(255, 255, 255, .12); }
+.index_moves-head > ._tabs > ._tab.is_active { background: var(--gold); border-color: var(--gold); color: #1b1d22; }
+.index_moves-head > ._tabs > ._tab.is_active > b { background: #1b1d22; color: var(--gold); }
+/* 內容區：每頁一個 .index_moves-page；設計上一頁放得下，畫面太矮時才捲動 */
+.index_moves-body { flex: 1; min-height: 0; padding: 6px 20px 20px; overflow: auto; scrollbar-color: var(--edge) transparent; scrollbar-width: thin; }
+.index_moves-page { display: grid; gap: 0 24px; }
+.index_moves-page[hidden] { display: none; }
+.index_moves-page.is_cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.index_moves-page.is_keys { place-items: center; height: 100%; }
+/* 第 1 頁按鍵示意：沿用操作說明的鍵盤圖（.index_keys），鍵帽放大以放進招式表的按鈕 / 方向圖示；每排一樣高，WASD 跟數字鍵的三排對齊 */
+.index_moves-keys { --key: 72px; --gap: 6px; }
+.index_moves-keys > .index_keys-board { flex-wrap: wrap; justify-content: center; gap: 32px; }
+.index_moves-keys .index_keys-move { grid-template-rows: repeat(3, var(--key)); }
+.index_moves-keys .index_key { gap: 4px; }
+.index_moves-keys .index_key > b { font-size: 18px; font-weight: 600; }
+.index_moves-keys .index_key > small { font-size: 14px; font-weight: 600; color: rgba(255, 255, 255, .85); }
+.index_moves-keys .index_keys-move > .is_space { gap: 10px; }
+.index_moves-keys .index_keys-move > .is_space > b { font-size: 18px; }
+.index_moves-keys .index_keys-pad.is_free { grid-template-columns: repeat(5, var(--key)); }
+.index_moves-keys .index_keys-pad.is_free > .index_key { grid-column: auto; }
+.index_keys-board > ._note { align-self: center; margin: 0; font-size: 14px; line-height: 2.4; color: rgba(255, 255, 255, .75); }
 .index_moves-section { margin-top: 16px; }
 .index_moves-section > ._title { display: flex; align-items: baseline; gap: 10px; margin: 0 0 8px; padding: 5px 14px; background: linear-gradient(90deg, rgba(255, 210, 63, .9), rgba(255, 210, 63, .15)); border-radius: 4px; color: #1b1d22; font-size: 17px; font-weight: 900; font-style: italic; transform: skewX(-10deg); }
 .index_moves-section.is_super > ._title { background: linear-gradient(90deg, #b06bff, rgba(176, 107, 255, .15)); color: #fff; }
@@ -270,6 +278,7 @@ body { overflow: hidden; background: #1b1d22; color: #fff; font-family: system-u
 .index_moves-row > ._info > ._tag.is_inv { --clr: #fff; }
 .index_moves-row > ._info > ._tag.is_grab { --clr: #e0a15e; }
 .index_moves-row > ._info > ._tag.is_launch { --clr: #ff7a66; }
+.index_moves-row > ._info > ._tag.is_extra { --clr: #7fd0ff; }
 .index_moves ._btn { --clr: #fff; display: inline-flex; flex: none; align-items: center; justify-content: center; box-sizing: border-box; min-width: 26px; height: 26px; padding: 0 4px; background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--clr) 70%, #fff), var(--clr) 60%); border-radius: 13px; box-shadow: 0 2px 0 color-mix(in srgb, var(--clr) 50%, #000); color: #1b1d22; font-size: 13px; font-weight: 900; }
 .index_moves ._btn.is_light { --clr: #3ddc6b; }
 .index_moves ._btn.is_medium { --clr: #ff9a2e; }
@@ -279,11 +288,12 @@ body { overflow: hidden; background: #1b1d22; color: #fff; font-family: system-u
 .index_moves ._dir { display: inline-flex; flex: none; align-items: center; justify-content: center; box-sizing: border-box; min-width: 26px; height: 26px; padding: 0 5px; background: linear-gradient(#4a4f5e, #2a2d37); border: 1px solid rgba(255, 255, 255, .25); border-radius: 6px; box-shadow: 0 2px 0 #111318; color: #fff; font-size: 14px; font-weight: 900; }
 .index_moves ._sep { color: rgba(255, 255, 255, .5); font-size: 12px; font-weight: 700; }
 .index_moves-cost { display: flex; align-items: center; gap: 10px; padding: 6px 4px 0; font-size: 12px; font-weight: 700; color: #9fe0ff; }
-.index_moves-cost > ._cells { display: flex; gap: 3px; }
-.index_moves-cost > ._cells > i { width: 24px; height: 8px; background: rgba(255, 255, 255, .12); border-radius: 2px; transform: skewX(-15deg); }
-.index_moves-cost > ._cells > i.is_on { background: linear-gradient(#9fe0ff, #4fb8f0); box-shadow: 0 0 6px rgba(79, 184, 240, .8); }
+.index_moves-cost > ._num { min-width: 1ch; color: #4fb8f0; font-size: 30px; font-weight: 900; font-style: italic; line-height: 1; text-shadow: 0 2px 0 #123c5a; }
+/* SG 一格（同畫面下方的絕招量條）：滿格的樣子 */
+.index_moves-cost > ._cell { width: 72px; height: 12px; background: linear-gradient(#9fe0ff, #4fb8f0); border: 1px solid rgba(255, 255, 255, .35); border-radius: 2px; box-shadow: 0 0 6px rgba(79, 184, 240, .8), inset 0 0 4px #fff; transform: skewX(-15deg); }
 @media (max-width: 760px) {
-  .index_moves-body { grid-template-columns: minmax(0, 1fr); padding: 4px 14px 14px; }
+  .index_moves-body { padding: 4px 14px 14px; }
+  .index_moves-page.is_cols { grid-template-columns: minmax(0, 1fr); }
   .index_moves-row { gap: 10px; }
   .index_moves-row > ._cmd { width: 136px; }
 }
@@ -298,3 +308,12 @@ body { overflow: hidden; background: #1b1d22; color: #fff; font-family: system-u
 .index_super-bar > ._cell { --fill: 0; position: relative; flex: 1; overflow: hidden; background: var(--gauge-bg); border: 1px solid var(--gauge-bd); border-radius: 2px; }
 .index_super-bar > ._cell::before { content: ''; position: absolute; inset: 0; background: var(--sg-clr); transform-origin: left; scale: var(--fill) 1; }
 .index_super-bar > ._cell.is_full::before { background: #9fe0ff; box-shadow: inset 0 0 4px #fff; }
+
+/* 回合字幕（round.js）：畫面正中間的 Ready → Fight、You Win；換字時彈出（is_pop） */
+.index_announce { position: fixed; top: 50%; left: 50%; z-index: 1002; margin: 0; font-size: clamp(48px, 10vw, 120px); font-weight: 900; font-style: italic; letter-spacing: .06em; color: #ffd23f; text-shadow: 0 4px 0 #b3361f, 0 0 24px rgba(255, 120, 40, .7); white-space: nowrap; transform: translate(-50%, -50%); pointer-events: none; }
+.index_announce[hidden] { display: none; }
+.index_announce.is_pop { animation: index_announcePop .35s ease-out; }
+@keyframes index_announcePop {
+  from { opacity: 0; transform: translate(-50%, -50%) scale(1.6); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}

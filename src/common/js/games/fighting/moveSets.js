@@ -9,7 +9,7 @@
  * 每招會自動加上 category（'normal' | 'tc' | 'drive' | 'air' | 'special' | 'super'）
  *
  * 不同人物 / P1、P2 用不同招式：
- *   1. 用 extendMoveSet(BASE_MOVE_SET, { super: { kick_ball: { hitDamage: 5000 }, wind_step: null } }) 做出新的招式表
+ *   1. 用 extendMoveSet(BASE_MOVE_SET, { super: { kick_ball: { superDamage: 5000 }, wind_step: null } }) 做出新的招式表
  *      （同 key 的招式只覆蓋有寫的屬性；寫 null = 拿掉那招；新 key = 新增招式）
  *   2. 傳給 new Fighter({ moveSet })，或在 main.js characters 的人物設定加 moveSet
  *   3. 或繼承：class MyFighter extends Fighter { static moveSet = extendMoveSet(Fighter.moveSet, { ... }) }
@@ -24,6 +24,7 @@
  *   - 攻擊 / 絕招：收招少 chainCancel 幀，收招結束直接出那一招
  *   - 衝刺取消：碰到對手時觸發
  * chainEarly：見 chainCancel，預設 5
+ * chainLate：衍生（derives，TC）碰到對手後，預約時段只延長到收招的前幾幀（預設 5）；超過才按就不衍生
  * chainMirror：命中後，下一次出同一招時鏡像（左右手交換），連續命中就左右輪流
  * 衍生攻擊（tc 分類的招式）：
  *   from：可以從哪些招式接出來（招式 key 陣列）；by：按哪些鍵接（按鍵對應的招式 key 陣列，任一個都可以），例如 ['heavy', 'medium']
@@ -36,6 +37,8 @@
  * clash：打在對手也有 clash 的招式的霸體上時的演出，見 DI
  * hitstopTaken：出這招的期間被對手打中（含霸體擋下）時，頓幀乘上這個倍率（對手是絕招時本來就不頓幀）；對撞用 clash.hitstopRate
  * onTarget：{ attack, stand, block } 打到不同狀態的對手時覆蓋的數據：attack = 對手出招中、block = 被防禦、stand = 其他狀態
+ * wallSplat：被防禦後照常擊退，擊退途中對手碰到背後的牆 → 改成受擊，這時才扣血（只算虛血，量同霸體擋下這招）；寫在 onTarget.block
+ *   'attack' / 'stand' = 受擊的樣子照 onTarget 的那一種（動力衝擊用 'attack'：跟打中出招中的對手一樣，受擊動作播完倒地）；true = 照被防禦的數據受擊
  * hitEffect：打中時的打擊特效種類（engine/fx/hitEffect.js：'hit' / 'heavy' / 'impact'）；沒填 = 一般 hit，絕招和 heavyHitEffect 是 heavy
  * hitEffectDelay：打擊特效在頓幀結束後再過幾幀（遊戲幀，放慢時跟著變慢）才出現；沒填 = 打中當下
  * hitAnim：對手受擊時改播這個動作（main.js anims 的 key，例如 'headHit'）；沒填 = 一般的 hit
@@ -49,8 +52,12 @@
  *   burstOnly = 沒有外殼，只在出招瞬間爆發一次（火花、光環、閃光；絕招凍結中也會馬上噴；to / fade / thickness 不用）；sparkLife = 火花壽命倍率
  *   絕招（super）沒寫 aura 時自動用 SUPER_AURA；寫 aura: null = 不要
  * desc：招式表（moveList.js）的說明
+ * tags：招式表額外的標籤文字，例如 ['位移']
  * command：{ dir, button } 方向指令：下 → 前（'forward'）/ 下 → 後（'back'）+ 攻擊鍵（'light' / 'medium' / 'heavy'），見 motionInput.js
- * sgCost：（絕招）消耗幾格 SG，不足不能出；沒填 = 1
+ * sgCost：（絕招）消耗幾格 SG，不足不能出；沒填 = 1。也決定整招總共削對手幾格 DG（Combat gaugeRules.superDgBreak，平均分到每一下）
+ * dgBreak：（絕招）個別指定整招總共削幾格 DG；沒填照 sgCost
+ * superDamage：（絕招）整招總傷害；沒填用 Combat gaugeRules.superDamage
+ * minScaling：（絕招）每一擊的補正最低多少（0 ~ 1）；沒填用 Combat gaugeRules.superMinScaling
  * dgCost：出招消耗的 DG，不足就不能出
  * groundOnly：空中不能出
  * damageAs：傷害、連段補正照哪一招算（Combat gaugeRules.damage / scaling 的 key）；沒填 = 自己的 key
@@ -60,12 +67,13 @@
  * hits：手動指定每段的發生幀（1 起算，同幀數表的編號），每段持續 hitFrames 幀；有填時不看 startup / recovery / hitInterval
  *   也可以寫成 [開始, 結束]（含結束幀）個別指定長度，例如 [50, 60]
  *   第一段之前 = 前搖、段與段之間 = 空檔（顯示成前搖）、最後一段結束後 = 收招
- * hitDamage：（絕招）每一擊的通用傷害；沒填用 Combat gaugeRules.superDamage（普通拳的傷害在 Combat gaugeRules.damage）
- * hitDamages：（絕招）每一段個別的傷害，順序同 hits，例如 [800, -1, 1200]；-1 或沒寫到的段 = 用 hitDamage
+ * hitDamages：（絕招）指定某幾下的傷害，其餘的下數平分「superDamage − 指定的總和」（普通拳的傷害在 Combat gaugeRules.damage）
+ *   第幾下照整招算（0 起算，repeatOnHit 接著前幾次往後數）；陣列 [800, -1, 1200]（-1 = 不指定）或物件 { 0: 800, last: 2000 }（last = 最後一下）
  * gauge：每一擊的量條增減（點）{ hit: { dg, oppDg, sg, oppSg }, block: { … } }
  *   hit = 擊中、block = 被防禦；dg / sg = 自己、oppDg / oppSg = 對手；負數 = 扣；沒填的欄位 = 0
  * blockStun：被防禦時對手的防禦硬直幀數；沒填用人物的 blockStun
  * hitRadius：攻擊判定球半徑（公尺）；沒填用人物的 hitRadius
+ * hitRadii：每一段個別的判定球半徑，順序同 hits（每次 repeatOnHit 都一樣）；陣列 [0.2, -1, 0.5]（-1 = 不指定）或物件 { last: 0.5 }（last = 最後一段）
  * hitScaleY：攻擊判定球上下（Y 軸）拉長幾倍，變成橢圓球（例如 1.5）；沒填 = 正圓球
  * hitLimb：{ bones, width, extend } 攻擊判定改成沿著肢體方向的長方體（取代判定球）
  *   bones：由根部到末端的骨頭，每相鄰兩根一個長方體，最後一段再往外延伸 extend 公尺；截面寬 width 公尺
@@ -120,7 +128,7 @@
  *     動畫第 maxFrame 幀到最高 maxHeight → 第 minFrame 幀落到最低 minHeight → 之後停在 minHeight
  *     之後每下從動畫第 animRestart 幀重播：從當下高度再往上彈到 maxHeight、再落回 minHeight（animRestart ≥ maxFrame 時只往下落）
  *     動畫播到第 animHold 幀停住；最後一下打飛時從空中飛走（launch.height 有填就先往上飛），招式沒打飛就結束時直接落下
- * hitCamera：第 1 段攻擊判定打中（不是被防禦）時，鏡頭拉近到攻擊方後方斜角拍攝，打飛那一下拉回一般鏡頭
+ * hitCamera：第 1 段攻擊判定打中（不是被防禦）或抓技抓到時，鏡頭拉近到攻擊方後方斜角拍攝，打飛那一下拉回一般鏡頭
  *   true = 用 main.js hitCamera 的預設值；填物件可個別覆蓋：{ angle, height, lookAhead: { x, y }, blendIn, blendOut }（沒填的用預設）
  * heavyHitEffect：命中時用重擊特效（火花較多、噴較遠）；絕招一律是重擊特效
  * holdUntilLand：空中出招時，動畫播完停在最後一幀，直到落地（接落地硬直）才結束；發生後攻擊判定一直持續到落地
@@ -170,6 +178,7 @@ export const BASE_MOVE_SET = {
     TC_HH: {
       name: '重連擊', desc: '換另一隻手再打一拳', mirror: true,
       from: ['heavy'], by: ['heavy'], on: 'contact', cut: 6, // 重攻擊打中或被防禦 → 按重
+      chainEarly: 20, // 前搖比較長（20 幀）：從出拳第 1 幀就能按重預約重連擊2（預設只有攻擊判定前 5 幀，照節奏按會太早被丟掉）
       startup: 20, recovery: 15, hitStun: 35, blockStun: 20, hitstop: 8,
       hitShake: true, heavyHitEffect: true, knockback: 0.6,
       damageAs: 'heavy',
@@ -181,7 +190,7 @@ export const BASE_MOVE_SET = {
     // length：第 43 幀結束（28 + 收招 15）；動畫後面還有收腳、站穩（約第 50 幀右腳踩地）
     TC_HHH: {
       name: '重連擊2', desc: '右腳迴旋踢',
-      from: ['TC_HH'], by: ['heavy'], on: 'hit', cut: 6, // 重連擊打中 → 按重
+      from: ['TC_HH'], by: ['heavy'], on: 'contact', cut: 6, // 重連擊打中或被防禦 → 按重
       length: 43, startup: 19, recovery: 15, hitStun: 35, blockStun: 20, hitstop: 8,
       hitShake: true, heavyHitEffect: true, knockback: 0.6, launch: { distance: 3 },
       damageAs: 'heavy',
@@ -208,7 +217,7 @@ export const BASE_MOVE_SET = {
       // 對手出招中 = 只擊退 0.2、接倒地動畫；站立（出招、防禦以外）= 擊飛；防禦 = 擊退 1.5
       // 打中出招中的對手（成功反擊）：火花換成誇張的 impact，受擊動作換成 headHit，整段播完再倒地
       // 特效等頓幀結束、慢動作開始後 3 幀才亮（慢動作中爆開的打擊感）
-      onTarget: { attack: { knockback: 0.2, hitEffect: 'impact', hitEffectDelay: 3, hitAnim: 'headHit', crumple: { soundFrame: 70 } }, stand: { launch: { distance: 3 } }, block: { knockback: 1.5 } },
+      onTarget: { attack: { knockback: 0.2, hitEffect: 'impact', hitEffectDelay: 3, hitAnim: 'headHit', crumple: { soundFrame: 70 } }, stand: { launch: { distance: 3 } }, block: { knockback: 1.5, wallSplat: 'attack' } },
       gauge: { hit: { dg: 0, oppDg: 0, sg: 300, oppSg: 100 }, block: { dg: 0, oppDg: -3000, sg: 150, oppSg: 100 } },
       advance: { from: 9, to: 35, distance: 1 },
       hitBones: ['RightFoot'], hitScaleY: 1.5, // 判定球在腳踝，上下拉長 1.5 倍（打擊點在腳上）
@@ -235,11 +244,12 @@ export const BASE_MOVE_SET = {
   // 超必殺（SA）
   super: {
     kick_ball: {
-      name: '浪子踢球', desc: '抓住面前的對手一腳踢飛，防禦不了；撞牆會反彈', command: { dir: 'back', button: 'light' }, sgCost: 1,
+      name: '浪子踢球', desc: '出招無敵，抓住面前的對手一腳踢飛，防禦不了；撞牆會反彈', command: { dir: 'back', button: 'light' }, sgCost: 1,
+      invincible: true, // 出招到抓取判定出現前無敵
+      superDamage: 2000, minScaling: 0.3, // 只有一下：2000
       length: 280, hits: [171], hitFrames: 30, hitStun: 30,
       grab: { from: 44, to: 49, range: 1, distance: 0.6, stunFrame: 10 },
       knockback: 0.5, launch: { distance: 10, height: 1.5, slow: 1.5, wallBounce: 1.5 },
-      hitDamage: 4000,
       gauge: { hit: { dg: 0, oppDg: 0, sg: 0, oppSg: 0 }, block: { dg: 0, oppDg: 0, sg: 0, oppSg: 0 } },
       rootMotion: true,
       missCut: { judge: 'grab', length: 166 }, // 沒抓到：第 166 幀結束
@@ -247,25 +257,32 @@ export const BASE_MOVE_SET = {
       sounds: [{ name: 'kick_ball_title', frame: 1 }],
     },
     monkey_yarn: {
-      name: '猴子繞花線', desc: '往前旋身連打，打中擊飛', command: { dir: 'back', button: 'medium' }, sgCost: 2,
-      startup: 17, recovery: 40, hitStun: 30,
-      knockback: 0.25, launch: true,
+      name: '猴子繞花線', desc: '出招無敵，雙手繞圈快拳連打吸住對手，停頓蓄力後一記上勾拳打上天', command: { dir: 'back', button: 'medium' }, sgCost: 2,
+      invincible: true, // 出招到第一次攻擊判定都無敵
+      // 照動畫手的速度高峰：第 0 ~ 33 幀起手、8 下繞圈快拳（約 10 幀一下）、113 ~ 133 幀右手往下收的空檔、136 ~ 150 幀上勾，
+      // 最後一下放在第 160 幀右手舉到頭頂時（手只在身體前 0.25 公尺、比頭高）：判定球加大到 0.5（hitRadii），才碰得到對手
+      hits: [39, 51, 62, 72, 86, 95, 101, 109, [160, 165]], hitFrames: 4, hitStun: 60, blockStun: 30,
+      hitRadii: { last: 0.5 },
+      superDamage: 3000, minScaling: 0.4, hitDamages: { last: 1000 }, // 上勾拳 1000，前 8 下快拳平分剩下的 2000（各 250）
+      knockback: 0.1, launch: { distance: 2.5, height: 2.5, slow: 1.5 }, lock: { distance: 0.75 }, // 快拳吸住對手（受擊硬直撐過中間的空檔），最後一下往上打飛
+      cameraShake: [0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.05, 0.25],
       gauge: { hit: { dg: 0, oppDg: 0, sg: 0, oppSg: 0 }, block: { dg: 0, oppDg: 0, sg: 0, oppSg: 0 } },
       rootMotion: true,
     },
     // wind_step：動畫前 60 幀 2 倍速（main.js speedAnims），鏡頭拉遠時才往前跳，第 30 幀落地開始打
     wind_step: {
-      name: '風擺柳碎步', desc: '跳到對手面前碎步連打 15 下', command: { dir: 'forward', button: 'medium' }, sgCost: 2, aimOpponent: true,
+      name: '風擺柳碎步', desc: '跳到對手面前碎步連打 15 下', command: { dir: 'forward', button: 'medium' }, sgCost: 2, aimOpponent: true, tags: ['位移'],
+      superDamage: 3000, minScaling: 0.4,
       hits: [30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170], hitFrames: 2, hitStun: 60, blockStun: 30,
       knockback: 0.1, launch: { distance: 3 }, lock: { distance: 0.75 },
-      hitDamage: 250,
       gauge: { hit: { dg: 0, oppDg: 0, sg: 0, oppSg: 0 }, block: { dg: 0, oppDg: 0, sg: 0, oppSg: 0 } },
       advance: { from: 1, to: 30, toOpponent: true, height: 0.2, afterFreeze: true },
       animStart: 'hold',
       sounds: [{ name: 'wind_step_title', frame: 1 }],
     },
     dog_bear: {
-      name: '狗熊哆嗦毛', desc: '出招無敵，往前貼身連打 8 下，最後打上天', command: { dir: 'forward', button: 'heavy' }, sgCost: 3,
+      name: '狗熊哆嗦毛', desc: '出招無敵，往前貼身連打 8 下，最後打上天', command: { dir: 'forward', button: 'heavy' }, sgCost: 3, tags: ['位移'],
+      superDamage: 4000, minScaling: 0.5, hitDamages: { last: 1200 }, // 最後一下 1200，前 7 下平分剩下的 3000
       length: 415, invincible: true, invincibleFrames: 15, // 出招到第一次攻擊判定都無敵（至少 15 幀）
       hits: [15, 65, 108, 151, 196, 238, 284, 325], hitFrames: 10, hitStun: 60, blockStun: 30,
       knockback: 0.1, launch: { distance: 3, height: 3, slow: 1.5 }, lock: { distance: 0.75 },
@@ -281,7 +298,7 @@ export const BASE_MOVE_SET = {
       hits: [9, 50, 96, 146, 186, 226, 276, 320, [378, 408]], hitFrames: 10, hitStun: 80, blockStun: 50,
       knockback: 0.1, launch: { distance: 8, wallBounce: 1 },
       lock: { distance: 0.75, juggle: { fromHit: 8, maxFrame: 20, maxHeight: 1, minFrame: 60, minHeight: 0.6, animHold: 60, animRestart: 2 } },
-      hitDamage: 400, hitDamages: [-1, -1, -1, -1, -1, -1, -1, -1, 1000], // 最後一下 1000
+      superDamage: 4400, minScaling: 0.5, hitDamages: { last: 2000 }, // 最後一下 2000，前 8 下平分剩下的 2400
       gauge: { hit: { dg: 0, oppDg: 0, sg: 0, oppSg: 0 }, block: { dg: 0, oppDg: 0, sg: 0, oppSg: 0 } },
       advance: { from: 2, to: 418, distance: 1.5 },
       missCut: { judge: 1, after: 60, jumpTo: 347, soundAfter: 62 }, // 第 1 下沒打中：再播 15 幀後跳到第 350 幀播完；音效揮空後 18 幀中斷
@@ -292,11 +309,10 @@ export const BASE_MOVE_SET = {
       sounds: [{ name: 'shake_head_title', frame: 1 }, { name: 'shake_head', frame: 4, delay: 0.35 }], cutSounds: true,
     },
     dodge_step: {
-      name: '閃身步', desc: '穿過對手到背後，打中就轉身再穿，最後一下擊飛', command: { dir: 'forward', button: 'light' }, sgCost: 1,
+      name: '閃身步', desc: '穿過對手到背後，打中就轉身再穿，最後一下擊飛', command: { dir: 'forward', button: 'light' }, sgCost: 1, tags: ['位移'],
+      superDamage: 2000, minScaling: 0.3, // 4 次平分
       length: 40, hits: [[5, 14]], hitStun: 45,
-      // lastDamage：最後一次固定這個傷害（不吃 damageCut）；卡片「+1 次」多出來的次數插在最後一次之前
-      // damageCut：第 after 次之後、最後一次之前（= 升級多出來的次數）每多一次傷害 -step，最多 -max
-      firstPassDelay: 48, repeatOnHit: { at: 30, times: 4, lastDamage: 2000, damageCut: { after: 3, step: 50, max: 300 } },
+      firstPassDelay: 48, repeatOnHit: { at: 30, times: 4 },
       knockback: 0, launch: { distance: 4, reverse: true },
       gauge: { hit: { dg: 0, oppDg: 0, sg: 0, oppSg: 0 }, block: { dg: 0, oppDg: 0, sg: 0, oppSg: 0 } },
       dashThrough: { from: 5, to: 14, gap: 0.8, lastDistance: 4 },
