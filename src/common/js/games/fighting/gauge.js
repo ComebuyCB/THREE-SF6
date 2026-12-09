@@ -4,7 +4,7 @@
  * - DG 扣到 0 之後要過 dgEmptyDelay 幀才開始回復；防禦住攻擊 blockDgDelay、衝刺取消 rushDgDelay、WL 增加（扣白血）wlDgDelay 幀停止回復（取較長的）
  * - 衝刺取消消耗 rushBars 格 DG；DG 不夠照樣能用：DG 歸 0、WL + emptyRushWL
  * - 防禦時 DG 被扣到 0 以下：DG 顯示 0，扣不下去的部分每 overflowPerWL 點 DG = 1 WL
- * - DG 透支（上面兩種換成 WL 的情況）：除了 WL，另外直接扣這次 WL 的 overdrawHpRate（真實血量）
+ * - DG 透支（上面兩種換成 WL 的情況）：除了 WL，另外直接扣這次 WL 的 overdrawHpRate（真實血量）；被 SA 削 DG 削到透支改扣 superOverdrawHpRate
  * - WL：疊在血量上的白色部分，每幀慢慢減少；被擊中時先扣掉等於 WL 的血量，WL 歸 0
  * - WL 增加後超過血量：多出來的直接扣血，WL 變成跟扣完的血量一樣（例：500 WL / 500 HP，+100 WL → 400 WL / 400 HP）
  * - SA 消耗招式的 sgCost 格 SG，不足不能用
@@ -27,6 +27,7 @@ export class Gauge {
       emptyRushWL: 1000, // DG 不足 rushBars 格時衝刺取消：WL 增加
       overflowPerWL: 10, // 防禦時 DG 扣到 0 以下：每溢出幾點 DG = 1 WL
       overdrawHpRate: 0.1, // DG 透支換成 WL 時，另外直接扣掉這次 WL 的幾成血量（真實傷害）
+      superOverdrawHpRate: 0.5, // 同上，但是被 SA 削 DG 削到透支（Combat._superDgBreak）
       dgEmptyDelay: 300, // DG 扣到 0 後，過幾幀才開始回復
       blockDgDelay: 60, // 防禦住攻擊後，DG 停止回復幾幀
       rushDgDelay: 120, // 衝刺取消開始後，DG 停止回復幾幀
@@ -85,10 +86,11 @@ export class Gauge {
   }
 
   /** DG 增減；扣到 0 以下時，扣不下去的部分換算成 WL */
-  addDg(amount) {
+  /** @param {number} hpRate 扣到 0 以下（透支）時另外扣 WL 的幾成血量（預設 overdrawHpRate；SA 削 DG 傳 superOverdrawHpRate） */
+  addDg(amount, hpRate = this.overdrawHpRate) {
     const next = this.dg + amount
     this._setDg(Math.min(this.dgMaxPoints, Math.max(0, next)))
-    if (next < 0) this._overdraw(-next / this.overflowPerWL)
+    if (next < 0) this._overdraw(-next / this.overflowPerWL, hpRate)
   }
 
   addSg(amount) {
@@ -156,9 +158,9 @@ export class Gauge {
     this.dg = value
   }
 
-  /** DG 透支：先直接扣這次 WL 的 overdrawHpRate 血量，再加 WL */
-  _overdraw(wl) {
-    this.hp = Math.max(0, this.hp - Math.round(wl * this.overdrawHpRate))
+  /** DG 透支：先直接扣這次 WL 的 hpRate 成血量（預設 overdrawHpRate），再加 WL */
+  _overdraw(wl, hpRate = this.overdrawHpRate) {
+    this.hp = Math.max(0, this.hp - Math.round(wl * hpRate))
     this._addWl(wl)
   }
 

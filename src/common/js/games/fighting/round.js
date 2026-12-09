@@ -17,6 +17,7 @@ export class Round {
       readyTime: 1, // Ready 顯示幾秒
       fightTime: 1, // Fight 顯示幾秒（顯示完才開打）
       winTime: 3, // You Win 停留幾秒
+      onFight: null, // () → 字幕換成 Fight（開打前）
       onLevelChange: null, // (levelKey) → 難度換了
       onWinDone: null, // () → You Win 結束
       onLoseChoice: null, // (isRestart) → P1 被打倒後選了：true = 從頭開始、false = 再接再勵
@@ -148,8 +149,9 @@ export class Round {
       if (this.timer >= this.readyTime + this.fightTime) {
         this.phase = 'fight'
         this._setText('')
-      } else if (this.timer >= this.readyTime) {
+      } else if (this.timer >= this.readyTime && this.text !== 'Fight') {
         this._setText('Fight')
+        this.onFight?.()
       }
     } else if (this.phase === 'win') {
       this.timer += delta

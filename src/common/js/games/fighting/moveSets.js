@@ -225,6 +225,18 @@ export const BASE_MOVE_SET = {
   },
 
   air: {
+    // 空中中攻擊（KneeKickLead，裁切後 12 幀，最後一幀 = 膝蓋頂到最前）：左膝往前上頂，第 6 幀發生，
+    // 攻擊判定一直持續到落地（動畫停在最後一幀，膝蓋保持頂出）
+    // 判定是左腿整條：大腿（髖 → 膝蓋）＋ 小腿（膝蓋 → 腳踝）再延伸到腳跟
+    airMedium: {
+      name: '空中中攻擊', replaces: 'medium', // 空中按中拳出這招
+      damageAs: 'medium',
+      startup: 5, recovery: 0, hitStun: 30, blockStun: 17, hitstop: 7,
+      holdUntilLand: true,
+      hitShake: 1, knockback: 0.3,
+      gauge: { hit: { dg: 900, oppDg: 0, sg: 300, oppSg: 100 }, block: { dg: 450, oppDg: -2000, sg: 150, oppSg: 100 } },
+      hitLimb: { bones: ['LeftUpLeg', 'LeftLeg', 'LeftFoot'], width: 0.25, extend: 0.08 },
+    },
     // 空中重攻擊（MmaKick，20 幀）：第 10 幀發生，攻擊判定最多 20 幀（第 10 ~ 29 幀，先落地就提早結束），之後接回跳躍動畫的後續
     // MmaKick 是左腳踢出、右腳在下；判定是左小腿（膝蓋 → 腳踝再延伸到腳尖）
     airHeavy: {
@@ -248,7 +260,7 @@ export const BASE_MOVE_SET = {
       invincible: true, // 出招到抓取判定出現前無敵
       superDamage: 2000, minScaling: 0.3, // 只有一下：2000
       length: 280, hits: [171], hitFrames: 30, hitStun: 30,
-      grab: { from: 44, to: 49, range: 1, distance: 0.6, stunFrame: 10 },
+      grab: { from: 53, to: 57, range: 1, distance: 0.6, stunFrame: 10 },
       knockback: 0.5, launch: { distance: 10, height: 1.5, slow: 1.5, wallBounce: 1.5 },
       gauge: { hit: { dg: 0, oppDg: 0, sg: 0, oppSg: 0 }, block: { dg: 0, oppDg: 0, sg: 0, oppSg: 0 } },
       rootMotion: true,
@@ -295,14 +307,15 @@ export const BASE_MOVE_SET = {
     shake_head: {
       name: '搖頭晃腦', desc: '出招無敵，第 1 下打中後連打，最後一下把對手打飛', command: { dir: 'back', button: 'heavy' }, sgCost: 3,
       invincible: true, // 出招到第一次攻擊判定都無敵
-      hits: [9, 50, 96, 146, 186, 226, 276, 320, [378, 408]], hitFrames: 10, hitStun: 80, blockStun: 50,
+      // 第 1 下提早 4 幀發生、結束時間不變（第 5 ~ 18 幀，持續 14 幀）；其他每下 10 幀
+      hits: [[5, 18], 50, 96, 146, 186, 226, 276, 320, [378, 408]], hitFrames: 10, hitStun: 80, blockStun: 50,
       knockback: 0.1, launch: { distance: 8, wallBounce: 1 },
       lock: { distance: 0.75, juggle: { fromHit: 8, maxFrame: 20, maxHeight: 1, minFrame: 60, minHeight: 0.6, animHold: 60, animRestart: 2 } },
       superDamage: 4400, minScaling: 0.5, hitDamages: { last: 2000 }, // 最後一下 2000，前 8 下平分剩下的 2400
       gauge: { hit: { dg: 0, oppDg: 0, sg: 0, oppSg: 0 }, block: { dg: 0, oppDg: 0, sg: 0, oppSg: 0 } },
       advance: { from: 2, to: 418, distance: 1.5 },
       missCut: { judge: 1, after: 60, jumpTo: 347, soundAfter: 62 }, // 第 1 下沒打中：再播 15 幀後跳到第 350 幀播完；音效揮空後 18 幀中斷
-      hitBones: ['RightHand'], hitRadius: 0.25, // 攻擊判定球放大（預設 0.18）
+      hitBones: ['RightHand'], hitRadius: 0.25, hitRadii: { 0: 0.35 }, // 攻擊判定球放大（預設 0.18）；第 1 下再加大到 0.35
       animStart: 'zoomOut', faceCamera: true,
       cameraShake: [0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.1, 0.8],
       hitCamera: { angle: 60, height: 0.2, lookAhead: { x: 0.3, y: -0.3 } },

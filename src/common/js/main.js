@@ -31,6 +31,7 @@ const FIGHT_HIT_SOUND_DIR = `${SOUND_DIR}/fight/hit`
 const FIGHT_SUPER_SOUND_DIR = `${SOUND_DIR}/fight/superArt`
 const FIGHT_DRIVE_SOUND_DIR = `${SOUND_DIR}/fight/drive`
 const AMBIENT_SOUND_DIR = `${SOUND_DIR}/ambient`
+const BGM_SOUND_DIR = `${SOUND_DIR}/bgm`
 const SUPER_ARTS = ['dog_bear', 'kick_ball', 'monkey_yarn', 'shake_head', 'dodge_step', 'wind_step']
 
 /**
@@ -75,6 +76,7 @@ class FighterViewer {
         TC_HH: `${MODEL_DIR}/anims/normal/Punching_H.fbx`, // 衍生：重 → 重（鏡像換手，見 moveSets.js）
         TC_HHH: `${MODEL_DIR}/anims/normal/MmaKick_H.fbx`, // 衍生：重 → 重 → 重
         DI: `${MODEL_DIR}/anims/normal/MmaKick_H.fbx`, // 動力衝擊（暫用，之後換）
+        airMedium: `${MODEL_DIR}/anims/normal/KneeKickLead.fbx`, // 空中中攻擊（左膝）
         airHeavy: `${MODEL_DIR}/anims/normal/MmaKick.fbx`, // 空中重攻擊
         fly: `${MODEL_DIR}/anims/normal/FlyingBack.fbx`, // 被打飛（招式的 launch）、浮空挨打（lock.juggle）
         getUp: `${MODEL_DIR}/anims/normal/KipUp.fbx`, // 飛走後起身
@@ -120,7 +122,11 @@ class FighterViewer {
         TC_HH: { start: 4 }, // 跟 heavy 同一個動作（前搖比 heavy 多 5 幀）
         DI: { start: 6 }, // 裁到第 36 幀（攻擊判定第 1 幀）附近踢到
         TC_HHH: { start: 22 }, // 迴旋踢前的準備動作：裁到第 20 幀剛好踢到
-        block: { start: 3 }, // 防禦動作
+        // 防禦動作（原檔 13 幀 = 24 遊戲幀，從手放低的預備姿勢開始）：只留中間一段：手舉起中 → 最高 → 放下
+        block: { start: 8, end: 2 },
+        // 空中中攻擊（KneeKickLead 原檔 23 幀 = 44 遊戲幀）：裁掉開頭站姿、腳往後收的準備（12 幀），結尾膝蓋收回、落地站穩（20 幀）
+        // 停在膝蓋頂到最前的姿勢等落地（holdUntilLand）
+        airMedium: { start: 12, end: 20 },
         // 被動力衝擊反擊的受擊（共 86 幀）：0 ~ 1 靜止、2 ~ 11 頭往後甩、12 ~ 44 身體往下垮到最低點、44 ~ 68 站回來、68 ~ 86 站好
         // 之後接倒地，留到最低點（第 44 幀）就好，不然會先站回來再倒下去；受擊時間跟著裁切後的長度（crumple.delay 沒填）
         headHit: { end: 42 },
@@ -170,7 +176,7 @@ class FighterViewer {
         },
         // 模型中央是房子與門口台階：往後移，人物站在房子前的空地，房子當背景
         閥門房: {
-          model: `${MODEL_DIR}/background/bayard_station_valve_house.glb`, ground: [0.0013, -0.0167, 9.416], transform: { x: 1.5, y: -0.05, z: -8.1, rotation: 0, scale: 0.9 },
+          model: `${MODEL_DIR}/background/bayard_station_valve_house.glb`, ground: [0.0013, -0.0167, 9.416], transform: { x: 1.5, y: -0.05, z: -8.1, rotation: 0, scale: 0.9 }, halfWidth: 7.8,
           props: [{ type: 'sit', url: `${MODEL_DIR}/items/animated_fire.glb`, sound: { name: 'campfire' }, warpTo: '後室', playFrames: -40, position: [33.5, -0.45, 6.6] }],
         },
         // 室內（天花板約 2.8 公尺）：模型裡 (-28, -1) 那塊大廳移到場地中心，打鬥線到鏡頭之間左右 7.5 公尺內沒有牆，背後牆約 3 公尺
@@ -251,7 +257,16 @@ class FighterViewer {
         raining: `${AMBIENT_SOUND_DIR}/raining.wav`,
         campfire: { url: `${AMBIENT_SOUND_DIR}/campfire.mp3`, volume: 0.7 },
         // 天氣（src/sound/weather）：之後加
+        // 背景音樂（src/sound/bgm）：載入完、按任意鍵開始後循環播放（_waitStart）
+        bgm: { url: `${BGM_SOUND_DIR}/silent-night-crickets-bullfrogs-insects-call-frogs.mp3`, volume: 0.8 },
+        roundJingle: { url: `${BGM_SOUND_DIR}/start-and-end.mp3`, volume: 0.5 }, // 回合音樂：開頭給開打、結尾給倒地（roundSounds）
       },
+      // 回合音樂（sounds.roundJingle）播哪一段：from 開始秒數（負數 = 從結尾往前算）、duration 秒
+      roundSounds: {
+        start: { from: 0, duration: 4 }, // 字幕出現 Fight 時：前 4 秒
+        end: { from: -4, duration: 4 }, // 血量 0 倒地第 1 幀：後 4 秒
+      },
+      bgmFade: 2, // 背景音樂開始時的淡入秒數
       // 天氣聲：音量變化的平滑秒數（雨量本身也會依天氣過渡慢慢變，兩個疊起來）
       weatherSoundFade: 1,
       propSoundFade: 0.3, // 物件聲（營火）音量跟著距離變化的平滑秒數
@@ -401,6 +416,7 @@ class FighterViewer {
     // 回合流程：Ready → Fight → 打倒 P2（You Win → 走回開場位置 → 電腦難度 +1）/ 被打倒（從頭開始 / 再接再勵）
     this.round = new Round({
       levels: Object.keys(AI_LEVELS),
+      onFight: () => this.sound.play('roundJingle', 0, null, this.roundSounds.start),
       onLevelChange: level => this._applyP2AILevel(level),
       onWinDone: () => this._startWalkBack(),
       onLoseChoice: isRestart => this._startRound({ level: isRestart ? 1 : this.round.level }),
@@ -440,7 +456,7 @@ class FighterViewer {
       showGround: true, // 影子地板
       timeScale: 1,
       paused: false,
-      moveSpeed: 2,
+      moveSpeed: 2.2, // 前走速度（公尺 / 秒）；後退 = × backSpeedRate（fighter.js）
       showDebug: false, // 除錯顯示（O）：X 軸刻度尺與座標 + 判定框 + 左右邊界牆
       cameraCollision: false, // 鏡頭避開物體（B）：注視點和鏡頭之間被場景擋住時，鏡頭拉近到物體前面
       showXray: false, // 透視剪影（X，預設關閉）：鏡頭跟隨的人（自由模式跟隨的人、格鬥模式 P1）被場景擋住時，畫出剪影
@@ -501,6 +517,7 @@ class FighterViewer {
       window.removeEventListener('keydown', start, true)
       window.removeEventListener('pointerdown', start, true)
       this.sound.unlock() // 攔下了按鍵，音效的自動解鎖收不到：這裡解鎖
+      this.sound.setLoop('bgm', 1, this.bgmFade) // 背景音樂循環播放（音量見 sounds.bgm；解鎖 / 載入好之後才真的開始）
       this.isWaitingStart = false
       this._showLoading(false) // 「按任意鍵開始...」留著一起淡出（is_ready 等下次打開載入畫面才拿掉）
       this.round.startReady()
@@ -878,6 +895,12 @@ class FighterViewer {
   /** 操作說明裡的按鍵示意：按著的鍵亮起 */
   _updateKeycaps() {
     this.keycapEls.forEach(el => el.classList.toggle('is_down', this.keys.has(el.dataset.key)))
+  }
+
+  /** 血量 0、開始死亡動畫（Combat hooks.onDeath，倒地第 1 幀）：回合音樂的結尾（自由模式不算） */
+  _onDeath() {
+    if (this.freeMode.isActive) return
+    this.sound.play('roundJingle', 0, null, this.roundSounds.end)
   }
 
   /**
@@ -1483,8 +1506,10 @@ class FighterViewer {
       el: this.stageEl,
       skies: this.skies,
       skyOptions: { rotation: skyRotation, cloudCover, horizonFog: { enabled: horizonFog, near: fogNear, far: fogFar } },
-      atmosphere: { isRunning: true, speed: 8, nightBright: 1 }, // 時間預設會流動，每秒過 8 分鐘；晚上人物跟場景一樣亮
+      atmosphere: { isRunning: true, speed: 8, nightBright: 1, weather: '雨天' }, // 時間預設會流動，每秒過 8 分鐘；晚上人物跟場景一樣亮；預設雨天
       scenes: this.scenes,
+      // 格鬥鏡頭一開始的位置（注視點 [0, 1, 0] 不變）：比 GameCore 預設 [0, 1.4, 4.5] 近約滾輪 2 格（距離 × 0.95²）
+      view: { position: [0, 1.36, 4.06] },
       lights: { shadowHalfWidth: this.stageHalfWidth + 2 }, // 陰影範圍涵蓋整個場地寬度
       cameraShake: { duration: this.cameraShake.frames / FPS, frequency: this.cameraShake.frequency },
       hooks: {
@@ -1586,6 +1611,7 @@ class FighterViewer {
       hooks: {
         onHit: (attacker, target, info) => this._onHit(attacker, target, info),
         onCombo: (slot, count) => this.hud?.setCombo(slot, count),
+        onDeath: () => this._onDeath(),
         onKO: slot => this._onKO(slot),
         onGrab: attacker => this._onGrab(attacker),
         onSuperStart: (fighter, key) => this._onSuperStart(fighter, key),
@@ -1802,6 +1828,7 @@ class FighterViewer {
     addGauge(regenFolder, 'emptyRushWL', 'WL 增加: 取消溢出', 0, 5000, 100)
     addGauge(regenFolder, 'overflowPerWL', 'WL 增加: 防禦溢出', 1, 100, 1)
     addGauge(regenFolder, 'overdrawHpRate', 'DG 透支: 另扣 WL 的幾成血', 0, 1, 0.05)
+    addGauge(regenFolder, 'superOverdrawHpRate', 'SA 削到透支: 另扣 WL 的幾成血', 0, 1, 0.05)
     addGauge(regenFolder, 'dgEmptyDelay', 'DG溢出後，回復CD', 0, 600, 10)
     addGauge(regenFolder, 'blockDgDelay', '防禦成功後，DG 回復CD', 0, 300, 5)
     addGauge(regenFolder, 'rushDgDelay', '衝刺取消後，DG 回復CD', 0, 300, 5)

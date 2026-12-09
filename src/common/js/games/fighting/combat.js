@@ -34,6 +34,7 @@ export class Combat {
       hitEffect: null,
       frameMeter: null,
       hitstopFrames: 3,
+      superKnockRate: 0, // SA 發動時，前一招還沒滑完的地面擊退剩下幾成（0 = 立刻停住；SA 演出會停住畫面，擊退接不接得上不重要）
       bufferFrames: 8, // 任何動作結束前幾幀內按攻擊 / 絕招鍵會記住
       dashBufferFrames: 5, // 前前 / 後後的最後幾幀內按會記住
       rushInputFrames: 8, // 衝刺取消鍵按下後記住幾幀
@@ -59,6 +60,7 @@ export class Combat {
       hooks: {
         onHit: null, // (attacker, target, { move, isLaunch, isBlock, isAbsorb（霸體擋下）, clash, hitstop }) → 鏡頭晃動、命中鏡頭、受擊搖晃
         onCombo: null, // (slot, count)
+        onDeath: null, // (slot) → 血量 0、開始死亡動畫（倒地第 1 幀，見 _checkKO）
         onKO: null, // (slot) → 血量 0、死亡動畫播完倒地（見 _checkKO）
         onGrab: null, // (attacker, target) → 抓技抓到對手（命中鏡頭）
         onSuperStart: null, // (fighter, key) → 對手要凍結的幀數（自由模式）；格鬥模式開始演出、回傳 0
@@ -438,7 +440,7 @@ export class Combat {
   _getSuperStart(f, input) {
     const chainSuper = f.chainKey && f.moves[f.chainKey]?.isSuper && f.connected && f.state === 'attack' && f.framesUntilFree <= 1 ? f.chainKey : null
     const rushSuper = f.isRushReady && f.moves[f.rushAttack]?.isSuper ? f.rushAttack : null
-    const isSuperCancel = f.state === 'attack' && !f.getCurrentMove()?.isSuper && f.getFrameType() === 'active'
+    const isSuperCancel = f.isInCancelWindow // 攻擊判定 ~ 碰到對手後收招開始的前 cancelLate 幀：立刻取消接出
     const cancelSuper = isSuperCancel && f.moves[f.cancelKey]?.isSuper ? f.cancelKey : null // 前搖時先按的，攻擊判定到了
     const key = chainSuper || (f.moves[input.attack]?.isSuper ? input.attack : null) || rushSuper || cancelSuper
     if (!key || !(chainSuper || isSuperCancel || f.canAct || f.isRushReady || (f.framesUntilFree <= 1 && !f.isRush))) return null
@@ -451,6 +453,12 @@ export class Combat {
   _startSuper(fighter, key) {
     const move = fighter.moves[key]
     this.gauges[this._getSlot(fighter)].useSuper(move.sgCost)
+    // SA 發動：前一招還沒滑完的地面擊退（對手往後滑、牆角時自己往後退）剩下的乘上 superKnockRate，SA 比較接得到（打飛中的飛走不影響）
+    this._getOpponent(fighter).knockVelocity *= this.superKnockRate
+    fighter.pushVelocity *= this.superKnockRate
+    // SA 發動：前一招的地面擊退（對手往後滑、牆角時自己往後退）立刻停住，對手留在原地，SA 才接得到（打飛中的飛走不影響）
+    this._getOpponent(fighter).knockVelocity = 0
+    fighter.pushVelocity = 0
     this.space.run(fighter, () => fighter.startMove(key), false)
     this.playMoveSounds(move, 1, fighter) // 第 1 幀音效：按下絕招的瞬間
     // cutSounds：記住這招，被中斷時停掉它的音效（見 _checkSoundCut）
@@ -783,7 +791,7 @@ export class Combat {
     const count = attacker.getTotalHits()
     const amount = this._splitEven(bars * opp.barSize, Math.min(count - 1, attacker.getHitIndex()), count)
     if (!amount) return
-    opp.addDg(-amount)
+    opp.addDg(-amount, opp.superOverdrawHpRate) // 削到透支：另扣 WL 的 superOverdrawHpRate 成血量（一般是 overdrawHpRate）
     opp.pauseDgRegen(rules.superDgDelay)
   }
 
@@ -857,6 +865,7 @@ export class Combat {
       if (this.gauges[slot].hp <= 0 && !fighter.isDying && (fighter.isFlyDone || fighter.canAct)) {
         fighter.startDeath()
         if (this.lock?.target === fighter) this.lock = null // 死了就放開吸附 / 抓取
+        this.hooks.onDeath?.(slot)
       }
       if (fighter.isDeathDone && !this.koNotified[slot]) {
         this.koNotified[slot] = true
@@ -994,11 +1003,16 @@ export class LineSpace {
   stopAtOpponent(fighter, opp, prevPos) {
     const isOverhead = Math.abs(fighter.y - opp.y) > this.overheadHeight
     if (!isOverhead && !fighter.isPassing) {
-      const minGap = fighter.pushHalfWidth + opp.pushHalfWidth
+      const minGap = this._getPushHalfWidth(fighter) + this._getPushHalfWidth(opp)
       fighter.x = prevPos.x <= opp.x ? Math.min(fighter.x, opp.x - minGap) : Math.max(fighter.x, opp.x + minGap)
     }
     const limit = this.getHalfWidth() - fighter.pushHalfWidth
     fighter.x = Math.max(-limit, Math.min(limit, fighter.x))
+  }
+
+  /** 兩人之間推擠用的半寬：空中用 airPushHalfWidth（比較窄），地上用 pushHalfWidth */
+  _getPushHalfWidth(fighter) {
+    return fighter.isAirborne ? fighter.airPushHalfWidth ?? fighter.pushHalfWidth : fighter.pushHalfWidth
   }
 
   /** 推擠：兩人推擠框重疊時各退一半；有一方卡在邊界時由另一方全退；超過最遠距離時拉回 */
@@ -1008,7 +1022,7 @@ export class LineSpace {
     // 兩人座標完全相同時，以 P1 在左為準
     const left = p1.x <= p2.x ? p1 : p2
     const right = left === p1 ? p2 : p1
-    const minGap = left.pushHalfWidth + right.pushHalfWidth
+    const minGap = this._getPushHalfWidth(left) + this._getPushHalfWidth(right) // 空中比較窄
     const overlap = minGap - (right.x - left.x)
     // 高度差超過大半個身高（跳過對手頭頂）時不推擠，可以越過去換邊
     const isOverhead = Math.abs(p1.y - p2.y) > this.overheadHeight

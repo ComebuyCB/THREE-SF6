@@ -27,7 +27,8 @@ const BONE_PREFIX = 'mixamorig'
 // zPad：z 軸額外加寬。畫面只看得到 x、y，但判定是 3D 的，手打在人物前後一點點時會揮空
 // topBone：方框頂端往上長到這根骨頭的高度（只加高）；身體框長到頭頂（沒有頭部框），也是轉身面向對手的依據（見 bodyCenterX）
 const HURTBOX_PARTS = [
-  { name: 'body', bones: ['Hips', 'Spine1', 'Spine2', 'Neck', 'LeftArm', 'RightArm', 'LeftUpLeg', 'RightUpLeg'], topBone: 'HeadTop_End', pad: 0.08, zPad: 0.3 },
+  // flyBones：擊飛受擊（播飛走動畫）時，這個受擊框再多包住的骨頭（身體延伸到膝蓋，飛走時比較好追打）
+  { name: 'body', bones: ['Hips', 'Spine1', 'Spine2', 'Neck', 'LeftArm', 'RightArm', 'LeftUpLeg', 'RightUpLeg'], flyBones: ['LeftLeg', 'RightLeg'], topBone: 'HeadTop_End', pad: 0.08, zPad: 0.3 },
   { name: 'leftUpperArm', bones: ['LeftArm', 'LeftForeArm'], pad: 0.06, zPad: 0.15 },
   { name: 'rightUpperArm', bones: ['RightArm', 'RightForeArm'], pad: 0.06, zPad: 0.15 },
   { name: 'leftForeArm', bones: ['LeftForeArm', 'LeftHand'], pad: 0.05, zPad: 0.15 },
@@ -90,10 +91,11 @@ export class Fighter {
       x: 0,
       faceRight: true,
       characterHeight: 1.75,
-      moveSpeed: 2, // 公尺 / 秒
-      backSpeedRate: 0.85, // 後退速度比例
+      moveSpeed: 2.2, // 前走速度（公尺 / 秒）
+      backSpeedRate: 2 / 2.2, // 後退速度比例（前走 2.2 → 後退 2 公尺 / 秒）
       walkAnimSpeed: 1, // 走路動畫播放倍率；負數 = 倒著播（換上的走路動畫原本是往後走時設成負數）
       pushHalfWidth: 0.25, // 推擠範圍半寬（公尺）
+      airPushHalfWidth: 0.15, // 空中時跟對手推擠的半寬（比較窄，跳過對手比較容易落到另一邊；碰牆仍照 pushHalfWidth）
       fadeTime: 0.1,
       // 招式表（分類：普通 / 空中 / 必殺 / 超必殺），格式與說明見 moveSets.js；沒填用類別的 static moveSet
       // 建立後攤平成 this.moves（招式 key → 數據）與 this.airMoves（地面招式 key → 空中招式 key）、this.derives（衍生攻擊）
@@ -108,12 +110,12 @@ export class Fighter {
        */
       jump: {
         prejump: 2,
-        air: 46,
+        air: 50,
         landing: 0, // 落地硬直；0 = 落地直接回到站立
         heightRate: 1.25,
         apexRate: 0.4,
-        forwardSpeed: 2, // 斜跳水平速度（公尺 / 秒）
-        backSpeed: 2,
+        forwardSpeed: 2.5, // 斜跳水平速度（公尺 / 秒）
+        backSpeed: 2.4,
         animTakeoff: 12,
         animLand: 28,
         animFps: 30,
@@ -122,10 +124,13 @@ export class Fighter {
       // 空中衝刺（跳躍中按 0 或連按兩下方向鍵）也用同一組數據；衝刺期間停在當下高度，之後落下，直到落地都不能再出招
       dash: {
         frames: 20,
-        forwardDistance: 1.2,
-        backDistance: 1,
+        forwardDistance: 1.6,
+        backDistance: 1.5,
         animSpeed: 1, // 衝刺動畫（Walking_dash）播放倍率
       },
+      // 絕招 / 動力衝擊取消當下的招式：攻擊判定期間，或碰到對手（打中 / 被防禦）後收招開始的前 cancelLate 幀內按 → 立刻接出
+      // 過了就不能取消，也不會預約到收招結束（收招最後幾幀按的照一般輸入預約，能動時才出）
+      cancelLate: 5,
       blockStun: 5, // 防禦硬直（幀）
       blockPush: 0.19, // 防禦時往後滑的距離（公尺）；招式沒有 knockback 時用
       guardHoldFrame: 3, // 原地防禦（下 + 後）：防禦動作播到第幾幀停住（舉起手的姿勢，裁切後的幀數）
@@ -615,10 +620,13 @@ export class Fighter {
     const pos = new THREE.Vector3()
     // 擊飛受擊（飛走中 / 倒地播飛走動畫、吸附中浮空挨打）：noFly 的受擊框（小腿）關掉
     const isFlyPose = this.state === 'down' || (this.state === 'hit' && !!this.juggle)
+    // 飛走中（飛走動畫還沒播完、浮空挨打）：身體框延伸到膝蓋（flyBones）；起身時不延伸，才不會影響轉身面向對手（bodyCenterX）
+    const isFlying = this.isLaunched || (this.state === 'hit' && !!this.juggle)
 
     this.hurtboxParts.forEach(part => {
       part.box.makeEmpty()
       part.bones.forEach(bone => part.box.expandByPoint(bone.getWorldPosition(pos)))
+      if (isFlying) part.flyBones.forEach(bone => part.box.expandByPoint(bone.getWorldPosition(pos)))
       part.box.expandByScalar(part.pad)
       if (part.topBone) part.box.max.y = Math.max(part.box.max.y, part.topBone.getWorldPosition(pos).y + part.pad)
       // 受擊倒地中算站姿：身體框維持站立高度，站著的拳才追打得到
@@ -1138,7 +1146,7 @@ export class Fighter {
       const helper = new THREE.Box3Helper(box, COLOR.hurtbox)
       this.debugGroup.add(helper)
       const topBone = part.topBone ? getBone(part.topBone) : null
-      return { name: part.name, box, pad: part.pad, zPad: part.zPad || 0, noFly: !!part.noFly, isOff: false, helper, topBone, bones: part.bones.map(getBone).filter(Boolean) }
+      return { name: part.name, box, pad: part.pad, zPad: part.zPad || 0, noFly: !!part.noFly, isOff: false, helper, topBone, bones: part.bones.map(getBone).filter(Boolean), flyBones: (part.flyBones ?? []).map(getBone).filter(Boolean) }
     }).filter(part => part.bones.length)
 
     this.hipsBone = getBone('Hips')
@@ -1908,13 +1916,12 @@ export class Fighter {
    */
   _getChainKey(button) {
     if (this._canReserveCancel(button)) return null // 攻擊判定一到就放招（cancelKey），不走 chain
-    // 已經預約了攻擊 / TC：在它出來之前按絕招 / 動力衝擊都可以改成它（不限預約時段）
-    if (this.state === 'attack' && this.chainKey && this.getPriority(button) > 0 && this.actions[button]) return button
+    // 絕招 / 動力衝擊不預約：取消時段內按的立刻接出（isInCancelWindow），過了就不接
+    if (this.getPriority(button) > 0) return null
     if (!button || !this._inQueueWindow()) return null
     // 衍生（TC）只在攻擊判定 + 收招前 chainLate 幀（預設 5）內按才算（見 _inQueueWindow 的 isDerive），超過就不衍生
     const derive = this._inQueueWindow(true) ? this._getDerives().find(d => d.by.includes(button)) : null
-    const canReserve = this.getCurrentMove().chainCancel || this.getPriority(button) > 0
-    const key = derive?.to ?? (canReserve ? button : null)
+    const key = derive?.to ?? (this.getCurrentMove().chainCancel ? button : null)
     return this.actions[key] ? key : null
   }
 
@@ -1935,10 +1942,24 @@ export class Fighter {
       && this.getPriority(key) > this.getPriority(this.currentMove) && this._getAttackPhase() !== 'recovery'
   }
 
-  /** 現在能不能用 key 取消攻擊（cancelAttack）：地面普通攻擊 / TC 的攻擊判定期間 */
+  /** 現在能不能用 key 取消攻擊（cancelAttack）：地面普通攻擊 / TC 的取消時段（isInCancelWindow） */
   _canCancelAttack(key) {
     const move = this.getCurrentMove()
-    return !!this.moves[key]?.cancelAttack && !!this.actions[key] && !!move && this.getPriority(this.currentMove) === 0 && !this.isAirborne && this.getFrameType() === 'active'
+    return !!this.moves[key]?.cancelAttack && !!this.actions[key] && !!move && this.getPriority(this.currentMove) === 0 && !this.isAirborne && this.isInCancelWindow
+  }
+
+  /**
+   * 取消時段（絕招、動力衝擊可以立刻中斷目前的招式接出）：
+   * 攻擊判定期間；地面招式碰到對手（打中 / 被防禦）後再延長到收招開始的前 cancelLate 幀
+   */
+  get isInCancelWindow() {
+    const move = this.getCurrentMove()
+    if (this.state !== 'attack' || !move || move.isSuper) return false
+    const type = this.getFrameType()
+    if (type === 'active') return true
+    if (type !== 'recovery' || !this.connected || move.hits || this.isAirborne) return false
+    const recoveryStart = this.stateLength - (move.recovery - this.recoveryCut) // 收招第 1 幀（stateFrame）
+    return this.stateFrame - recoveryStart < this.cancelLate
   }
 
   /** 目前招式能衍生的招式（tc 分類）：[{ to, by, on, cut }] */

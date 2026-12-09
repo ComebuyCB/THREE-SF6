@@ -49,6 +49,7 @@ export class Sound {
     this.loopTargets = {} // name → { level, fade }：最後要求的音量（還沒解鎖 / 還沒載入時先記著）
     this.isPaused = false // setPaused：整個音訊暫停（播放中的音效、循環聲停在原地，恢復後接著播）
     this.isHidden = document.hidden // 分頁在背景（看不見）：音效停掉、總音量 0
+    this.resuming = null // unlock 正在恢復音訊（Promise）：這段期間要播的音效等恢復好再播
 
     // 5. init
     this.init()
@@ -79,16 +80,22 @@ export class Sound {
   unlock() {
     if (this.ctx.state !== 'suspended' || this.isPaused) return // 暫停中（setPaused）不因為按鍵就恢復
     // 解鎖後補上還在等的循環播放（例如一開始就是雨天）
-    this.ctx.resume().then(() => this._applyLoops())
+    this.resuming ??= this.ctx.resume().then(() => this._applyLoops()).catch(() => {}).finally(() => (this.resuming = null))
   }
 
   /**
    * @param {number} delay 延遲幾秒播放（現實時間）
    * @param {*} group 分組（任何值，例如 Fighter）：之後可用 stopGroup 只停這一組
+   * @param {{ from?: number, duration?: number }} clip 只播一段：從第 from 秒開始（負數 = 從結尾往前算，例如 -4 = 最後 4 秒），播 duration 秒（沒給 = 播到結尾）
    */
-  play(name, delay = 0, group = null) {
+  play(name, delay = 0, group = null, { from = 0, duration } = {}) {
     const buffer = this.buffers[name]
-    if (!buffer || this.ctx.state !== 'running') return
+    if (!buffer) return
+    if (this.ctx.state !== 'running') {
+      // 剛按鍵解鎖、音訊還在恢復（例如按任意鍵開始的那一下就要出聲）：恢復好再播
+      if (this.resuming) this.resuming.then(() => this.ctx.state === 'running' && this.play(name, delay, group, { from, duration }))
+      return
+    }
     const source = this.ctx.createBufferSource()
     source.buffer = buffer
     const volume = this.volumes[name] ?? 1
@@ -99,7 +106,8 @@ export class Sound {
       gain.gain.value = volume
       source.connect(gain).connect(this.gain)
     }
-    source.start(this.ctx.currentTime + delay)
+    const offset = Math.max(0, from < 0 ? buffer.duration + from : from)
+    source.start(this.ctx.currentTime + delay, offset, duration)
     this.playing.add(source)
     if (group != null) {
       if (!this.groups.has(group)) this.groups.set(group, new Set())
