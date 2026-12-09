@@ -7,8 +7,9 @@ body { overflow: hidden; background: #1b1d22; color: #fff; font-family: var(--fo
   --hud-top: 72px; /* 上方血量 / 動力槽佔用的高度：幀數表、控制台從這裡往下放 */
   --hud-bottom: 56px; /* 下方絕招量條佔用的高度：控制台不蓋到 */
   --hud-gap: 250px; /* 上方兩條血量中間保留的寬度：連段傷害（除錯）放在這裡，不蓋到血條 */
-  --gauge-bg: rgba(0, 0, 0, .6);
-  --gauge-bd: rgba(255, 255, 255, .55);
+  --gauge-bg: linear-gradient(rgba(10, 12, 18, .78), rgba(30, 33, 44, .72));
+  --gauge-bd: rgba(255, 255, 255, .6);
+  --gauge-shadow: 0 3px 10px rgba(0, 0, 0, .65), 0 0 0 1px rgba(0, 0, 0, .7); /* 量條外框的陰影（上下對稱，P2 鏡像也一樣） */
 }
 
 /* lil-gui 控制台：讓出上方的血量列、下方的絕招量條 */
@@ -40,11 +41,11 @@ body { overflow: hidden; background: #1b1d22; color: #fff; font-family: var(--fo
 .index_prompt.is_disabled > ._key { background: #777; }
 .index_prompt > ._key { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; background: #ffb066; border-radius: 50%; color: #1b1d22; font: 700 13px var(--font-base); }
 
-/* 畫面下方中間：操作說明 (?)、除錯 (bug) 按鈕；小視窗打開在按鈕列上方、置中（[hidden] 時收起）；疊在 lil-gui（z-index 1001）上面 */
+/* 畫面下方中間：除錯 (bug) 按鈕；小視窗打開在按鈕列上方、置中（[hidden] 時收起）；疊在 lil-gui（z-index 1001）上面 */
 .index_dock { position: fixed; bottom: 12px; left: 50%; z-index: 1002; display: flex; gap: 8px; translate: -50% 0; }
-/* 依模式切換內容：data-mode="fight" 只在格鬥模式、"free" 只在自由模式顯示 */
-.index_dock:not(.is_free) [data-mode="free"],
-.index_dock.is_free [data-mode="fight"] { display: none; }
+/* 依模式切換內容：data-mode="fight" 只在格鬥模式、"free" 只在自由模式顯示（自由模式時 body 加 is_freeMode，main.js _setHelpMode） */
+body:not(.is_freeMode) [data-mode="free"],
+body.is_freeMode [data-mode="fight"] { display: none; }
 .index_help-toggle { display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; background: rgba(0, 0, 0, .6); border: 1px solid rgba(255, 255, 255, .35); border-radius: 50%; color: #fff; font: 700 18px/1 var(--font-base); cursor: pointer; }
 .index_help-toggle:hover,
 .index_help-toggle[aria-expanded="true"] { background: rgba(255, 255, 255, .2); }
@@ -60,8 +61,19 @@ body { overflow: hidden; background: #1b1d22; color: #fff; font-family: var(--fo
 .index_help-list { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 0; font-size: 12px; line-height: 1.5; }
 .index_help-list > dt { font-weight: 700; color: #fff; }
 .index_help-list > dd { margin: 0; color: rgba(255, 255, 255, .75); }
+.index_help-group:first-of-type { padding-top: 0; border-top: 0; }
 
-/* P1 按鍵示意（在操作說明小視窗裡）：鍵帽樣式；按下時亮起（is_down） */
+/* 操作說明（主選單 → 操作說明）：視窗沿用招式表（.index_moves），內容是按鍵示意 + 分組的說明列表 */
+.index_guide-keys { --key: 60px; --gap: 5px; display: flex; justify-content: center; padding: 14px 0 4px; }
+.index_guide-keys .index_key > b { font-size: 18px; }
+.index_guide-keys .index_key > small { font-size: 12px; }
+.index_guide-list { display: grid; grid-template-columns: max-content 1fr; gap: 6px 0; margin: 0; font-size: 14px; line-height: 1.5; }
+.index_guide-list > dt,
+.index_guide-list > dd { margin: 0; padding: 7px 12px; background: rgba(255, 255, 255, .05); }
+.index_guide-list > dt { border-left: 3px solid rgba(255, 210, 63, .5); border-radius: 6px 0 0 6px; color: var(--gold); font-weight: 700; }
+.index_guide-list > dd { border-radius: 0 6px 6px 0; color: rgba(255, 255, 255, .8); }
+
+/* P1 按鍵示意（操作說明、招式表第 1 頁）：鍵帽樣式；按下時亮起（is_down） */
 .index_keys { --key: 46px; --gap: 4px; }
 .index_keys-board { display: flex; align-items: flex-end; gap: 14px; }
 .index_keys-move { display: grid; grid-template-columns: repeat(3, var(--key)); grid-template-rows: repeat(2, var(--key)) calc(var(--key) * .7); gap: var(--gap); }
@@ -89,7 +101,9 @@ body { overflow: hidden; background: #1b1d22; color: #fff; font-family: var(--fo
 .index_frameMeter-row { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
 .index_frameMeter-row > ._label { flex: none; width: 20px; font-weight: 700; }
 .index_frameMeter-cells { display: flex; flex: 1; gap: 1px; min-width: 0; }
-.index_frameMeter-cell { --clr: var(--frame-empty); --bd-clr: var(--clr); flex: 1 1 0; box-sizing: border-box; min-width: 0; height: 14px; background: var(--clr); border: 1px solid var(--bd-clr); }
+.index_frameMeter-cell { --clr: var(--frame-empty); --bd-clr: var(--clr); position: relative; flex: 1 1 0; box-sizing: border-box; min-width: 0; height: 14px; background: var(--clr); border: 1px solid var(--bd-clr); }
+/* 連續狀態的總幀數（frameMeter.js _trackRun）：標在那段的最後一格，白字黑底、靠右，往左蓋到同一段的格子上 */
+.index_frameMeter-cell[data-run]::after { content: attr(data-run); position: absolute; top: -1px; right: -1px; z-index: 1; padding: 1px; background: rgba(0,0,0,0.9); font-size: 10px; font-style: normal; line-height: 1; color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
 .index_frameMeter-ruler { display: flex; flex: 1; min-width: 0; height: 14px; }
 .index_frameMeter-ruler > ._mark { position: relative; flex: 1 1 0; min-width: 0; padding-left: 1px; border-left: 1px solid rgba(255, 255, 255, .35); font-size: 10px; line-height: 14px; color: rgba(255, 255, 255, .75); font-variant-numeric: tabular-nums; }
 .index_frameMeter-ruler > ._mark::after { content: ''; position: absolute; bottom: 0; left: 50%; width: 1px; height: 6px; background: rgba(255, 255, 255, .35); } /* 每 10 格中間的小線 */
@@ -170,13 +184,17 @@ body { overflow: hidden; background: #1b1d22; color: #fff; font-family: var(--fo
  */
 .index_status { --hp-clr: #ffd23f; --dg-clr: #3ddc6b; position: fixed; top: 12px; left: 12px; z-index: 5; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; width: min(calc(50vw - 12px - var(--hud-gap) / 2 - 6px), 820px); pointer-events: none; }
 .index_status.is_p2 { left: auto; right: 12px; scale: -1 1; }
-.index_status-hp { --hp: 1; --wl: 0; --dmg: 0; position: relative; box-sizing: border-box; width: 100%; height: 26px; overflow: hidden; background: var(--gauge-bg); border: 2px solid var(--gauge-bd); border-radius: 3px; }
+.index_status-hp { --hp: 1; --wl: 0; --dmg: 0; position: relative; box-sizing: border-box; width: 100%; height: 32px; overflow: hidden; background: var(--gauge-bg); border: 2px solid var(--gauge-bd); border-radius: 4px; box-shadow: var(--gauge-shadow), 0 0 14px rgba(255, 210, 63, .18); }
+/* 血條上半部的反光、內側陰影（蓋在所有填色上面） */
+.index_status-hp::after { content: ''; position: absolute; inset: 0; background: linear-gradient(rgba(255, 255, 255, .35), rgba(255, 255, 255, .08) 45%, transparent 50%, rgba(0, 0, 0, .18)); box-shadow: inset 0 0 6px rgba(0, 0, 0, .55); pointer-events: none; }
 .index_status-hp > ._dmg { position: absolute; top: 0; bottom: 0; right: calc(var(--hp) * 100%); width: calc(var(--dmg) * 100%); background: linear-gradient(#ff8a7a, #e0302e); }
-.index_status-hp > ._fill { position: absolute; top: 0; right: 0; bottom: 0; width: calc(var(--hp) * 100%); background: linear-gradient(#ffe680, var(--hp-clr)); }
+/* 連段結束（hud.js is_dmgClear）：紅色往剩下的血量那邊縮掉；連段中不加動畫，被打時紅色直接變長 */
+.index_status-hp.is_dmgClear > ._dmg { transition: width .2s ease-out; }
+.index_status-hp > ._fill { position: absolute; top: 0; right: 0; bottom: 0; width: calc(var(--hp) * 100%); background: linear-gradient(#fff3b0, var(--hp-clr) 55%, #e8a417); box-shadow: 0 0 8px rgba(255, 210, 63, .6); }
 .index_status-hp > ._wl { position: absolute; top: 0; bottom: 0; left: calc((1 - var(--hp)) * 100%); width: calc(var(--wl) * 100%); background: #fff; }
 /* DG 那一列：外側是角色名字（+ AI 紅點），內側是 DG；P2 整塊鏡像，名字再翻回來 */
 .index_status-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
-.index_status-info { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0; font-size: 14px; font-weight: 800; font-style: italic; letter-spacing: .04em; text-shadow: 0 1px 2px #000; white-space: nowrap; }
+.index_status-info { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0; font-size: 15px; font-weight: 800; letter-spacing: .06em; text-shadow: 0 1px 0 #000, 0 2px 6px rgba(0, 0, 0, .9); white-space: nowrap; }
 .index_status.is_p2 .index_status-info { scale: -1 1; }
 .index_status-info > ._name { overflow: hidden; text-overflow: ellipsis; }
 .index_status-info > ._level { flex: none; color: #ffd23f; font-variant-numeric: tabular-nums; }
@@ -187,9 +205,15 @@ body { overflow: hidden; background: #1b1d22; color: #fff; font-family: var(--fo
   100% { opacity: .15; }
 }
 .index_status-dg { display: flex; flex: none; flex-direction: row-reverse; gap: 3px; width: min(60%, 320px); height: 14px; }
-.index_status-dg > ._cell { --fill: 1; position: relative; flex: 1; overflow: hidden; background: var(--gauge-bg); border: 1px solid var(--gauge-bd); border-radius: 2px; }
+.index_status-dg > ._cell { --fill: 1; position: relative; flex: 1; overflow: hidden; background: var(--gauge-bg); border: 1px solid var(--gauge-bd); border-radius: 3px; box-shadow: 0 2px 5px rgba(0, 0, 0, .6); }
+.index_status-dg > ._cell::after { content: ''; position: absolute; inset: 0; background: linear-gradient(rgba(255, 255, 255, .3), transparent 50%); pointer-events: none; }
 .index_status-dg > ._cell::before { content: ''; position: absolute; inset: 0; background: var(--dg-clr); transform-origin: right; scale: var(--fill) 1; }
+.index_status-dg > ._cell.is_full { border-color: rgba(190, 255, 205, .85); box-shadow: 0 2px 5px rgba(0, 0, 0, .6), 0 0 6px rgba(61, 220, 107, .55); }
 .index_status-dg > ._cell.is_full::before { background: #7dffa0; box-shadow: inset 0 0 4px #fff; }
+/* 虛格 DG（DG 歸 0 後回滿前，hud.js is_burnout）：灰色斜紋、不發光，看得出是「借來的」DG */
+.index_status-dg.is_burnout > ._cell::before,
+.index_status-dg.is_burnout > ._cell.is_full::before { background: repeating-linear-gradient(-45deg, #8a8f99 0 3px, #5d626b 3px 6px); box-shadow: none; }
+.index_status-dg.is_burnout > ._cell.is_full { border-color: var(--gauge-bd); box-shadow: 0 2px 5px rgba(0, 0, 0, .6); }
 
 /* 連段傷害（除錯）：上方兩條血量中間的空白處，寬度固定在 --hud-gap 內（血條兩側各讓出一半） */
 .index_comboDebug { position: fixed; top: 12px; left: 50%; z-index: 6; display: flex; flex-wrap: wrap; justify-content: space-evenly; gap: 2px 8px; box-sizing: border-box; width: var(--hud-gap); overflow: hidden; padding: 4px 6px; background: rgba(0, 0, 0, .6); border-radius: 4px; font-size: 11px; line-height: 1.35; translate: -50% 0; pointer-events: none; }
@@ -299,15 +323,17 @@ body { overflow: hidden; background: #1b1d22; color: #fff; font-family: var(--fo
 }
 
 /* 絕招量條（SG）：畫面下方，P1 左、P2 右；量條從數字那一側往外長 */
-.index_super { --sg-clr: #4fb8f0; position: fixed; bottom: 12px; z-index: 5; display: flex; align-items: center; gap: 8px; pointer-events: none; }
+.index_super { --sg-clr: #4fb8f0; position: fixed; bottom: 14px; z-index: 5; display: flex; align-items: flex-end; gap: 10px; pointer-events: none; }
 .index_super.is_p1 { left: 12px; }
 .index_super.is_p2 { right: 12px; flex-direction: row-reverse; }
-.index_super > ._num { min-width: 1ch; color: var(--sg-clr); font-size: 32px; font-weight: 900; font-style: italic; line-height: 1; text-shadow: 0 2px 0 #123c5a; font-variant-numeric: tabular-nums; }
-.index_super-bar { display: flex; gap: 3px; width: min(30vw, 240px); height: 18px; }
+.index_super > ._num { min-width: 1ch; color: var(--sg-clr); font-size: 52px; font-weight: 900; line-height: .74; text-shadow: 0 2px 0 #123c5a, 0 3px 8px rgba(0, 0, 0, .8), 0 0 10px rgba(79, 184, 240, .5); font-variant-numeric: tabular-nums; }
+.index_super-bar { display: flex; gap: 4px; width: min(32vw, 280px); height: 26px; }
 .index_super.is_p2 > .index_super-bar { scale: -1 1; }
-.index_super-bar > ._cell { --fill: 0; position: relative; flex: 1; overflow: hidden; background: var(--gauge-bg); border: 1px solid var(--gauge-bd); border-radius: 2px; }
+.index_super-bar > ._cell { --fill: 0; position: relative; flex: 1; overflow: hidden; background: var(--gauge-bg); border: 1px solid var(--gauge-bd); border-radius: 3px; box-shadow: 0 2px 6px rgba(0, 0, 0, .6); }
+.index_super-bar > ._cell::after { content: ''; position: absolute; inset: 0; background: linear-gradient(rgba(255, 255, 255, .3), transparent 50%); pointer-events: none; }
 .index_super-bar > ._cell::before { content: ''; position: absolute; inset: 0; background: var(--sg-clr); transform-origin: left; scale: var(--fill) 1; }
-.index_super-bar > ._cell.is_full::before { background: #9fe0ff; box-shadow: inset 0 0 4px #fff; }
+.index_super-bar > ._cell.is_full { border-color: rgba(200, 240, 255, .9); box-shadow: 0 2px 6px rgba(0, 0, 0, .6), 0 0 8px rgba(79, 184, 240, .7); }
+.index_super-bar > ._cell.is_full::before { background: linear-gradient(#d4f2ff, #9fe0ff 50%, var(--sg-clr)); box-shadow: inset 0 0 4px #fff; }
 
 /* 回合字幕（round.js）：畫面正中間的 Ready → Fight、You Win；換字時彈出（is_pop） */
 .index_announce { position: fixed; top: 50%; left: 50%; z-index: 1002; margin: 0; font-size: clamp(48px, 10vw, 120px); font-weight: 900; font-style: italic; letter-spacing: .06em; color: #ffd23f; text-shadow: 0 4px 0 #b3361f, 0 0 24px rgba(255, 120, 40, .7); white-space: nowrap; transform: translate(-50%, -50%); pointer-events: none; }

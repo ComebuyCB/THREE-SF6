@@ -22,7 +22,7 @@ import { Navigation } from './engine/world/navigation.js'
 import { GameCore } from './engine/core/gameCore.js'
 import { OrbitCamera } from './engine/camera/orbitCamera.js'
 import { PointerLook } from './engine/input/pointerLook.js'
-import { brightenScene, getHipsPin, makeInPlace, speedUpClip, trimClip, turnClip } from './engine/assets/clipTools.js'
+import { brightenScene, getHipsPin, makeInPlace, padClip, speedUpClip, trimClip, turnClip } from './engine/assets/clipTools.js'
 
 const MODEL_DIR = 'src/model'
 // 聲音依用途分資料夾：fight/hit 打擊、fight/superArt 絕招、fight/drive 動力系統（DI）；ambient 環境、weather 天氣（之後加）
@@ -108,6 +108,8 @@ class FighterViewer {
         monkey_yarn: [[6, 0], [45, 65], [120, 65], [150, 0]],
       },
       // 裁掉動作開頭 start / 結尾 end 幾幀（遊戲幀），不改 FBX 檔；招式的 startup / recovery / hits 照裁切後的幀數
+      // 補幀：padStart = 開頭停在第一個姿勢多撐幾幀、padEnd = 結尾停在最後一個姿勢多撐幾幀（遊戲幀；先裁切、加速，最後才補）
+      //   用途：動畫不夠長，或從前一個動作淡入（例如站立 → 出拳）時讓過渡多留幾幀；招式幀數照補完的長度
       trimAnims: {
         // Rokoko 匯出的絕招第 0 幀是 T 字形：裁掉 2 幀（= 30F 檔的第 0 幀），絕招停頓時才不會看到
         dog_bear: { start: 7, end: 10 }, // 開頭多裁 5 幀（招式幀數已跟著往前挪）
@@ -116,10 +118,10 @@ class FighterViewer {
         shake_head: { start: 2 },
         dodge_step: { start: 2 }, // 第 2 次起從第 50 幀開始（2 + fighter.js firstPassDelay 48）
         wind_step: { start: 2, end: 20 },
-        light: { start: 5, end: 4 },
-        medium: { start: 9 },
-        heavy: { start: 9 },
-        TC_HH: { start: 4 }, // 跟 heavy 同一個動作（前搖比 heavy 多 5 幀）
+        light: { start: 6, end: 4 },
+        medium: { start: 9, end: 2 },
+        heavy: { start: 9, padEnd: 1 },
+        TC_HH: { start: 9 }, // 跟 heavy 同一個動作、同樣的裁切
         DI: { start: 6 }, // 裁到第 36 幀（攻擊判定第 1 幀）附近踢到
         TC_HHH: { start: 22 }, // 迴旋踢前的準備動作：裁到第 20 幀剛好踢到
         // 防禦動作（原檔 13 幀 = 24 遊戲幀，從手放低的預備姿勢開始）：只留中間一段：手舉起中 → 最高 → 放下
@@ -131,6 +133,7 @@ class FighterViewer {
         // 之後接倒地，留到最低點（第 44 幀）就好，不然會先站回來再倒下去；受擊時間跟著裁切後的長度（crumple.delay 沒填）
         headHit: { end: 42 },
         hit: { start: 6 }, // 受擊動作
+        getUp: { start: 5, end: 5 }, // 起身（KipUp，60 幀）：頭尾各裁 5 幀 → 50 幀
         standUp: { start: 68, end: 12 }, // 起身（坐下時倒著播）：結尾跟 idle 接不太起來，裁掉最後 20 幀
       },
       // 動作開頭加快：前 to 幀（遊戲幀，裁切後）用 rate 倍速播完，之後照原速；招式幀數照加快後的時間
@@ -232,6 +235,13 @@ class FighterViewer {
       // 招式有 cameraShake 照招式的；沒填的絕招用 superAmplitude（絕招命中不頓幀，改用晃鏡頭表現打擊感），一般招式不晃
       cameraShake: { frames: 12, frequency: 25, superAmplitude: 0.03 },
       // 環繞鏡頭（H）：一直看著兩人中點，前 pullTime 秒拉遠（距離 × pullScale），繞一整圈共 duration 秒，最後 returnTime 秒拉回原本的鏡頭（秒，不受遊戲速度影響）
+      fightCameraY: 1.15, // 格鬥鏡頭的注視點高度（公尺）：越高人物在畫面裡越下面（腳下留空越少）
+      // 場地變暗（絕招發動的瞬間）：用黑暗霧，以放招的人為中心 near ~ from 公尺漸暗（第 1 幀，凍結幀），
+      // 之後全暗的距離慢慢拉到 to 公尺、天空跟著亮回來，frames 幀後關掉；人物不受影響（像聚光在人物身上）
+      darkPulse: {
+        near: 0, color: '#000000', skyDarken: 1,
+        super: { from: 10, to: 30, frames: 40 }, // 絕招
+      },
       orbitCamera: { duration: 3, pullTime: 0.5, returnTime: 0.5, pullScale: 1.8 },
       // 自由模式 → 格鬥模式（V）：人物飛回開場位置、鏡頭移回預設位置的過渡（時間同進入自由模式的鏡頭轉向 freeMode.js enterTime）
       //   arcHeight = 飛行弧線最高多高（公尺）
@@ -283,7 +293,9 @@ class FighterViewer {
         zoomIn: 20,
         hold: 20,
         zoomOut: 20,
-        // 拉近：沿著目前鏡頭的方向，拉到目前距離 × zoomRate，但不比 distance（公尺）更近；命中鏡頭也用同樣的距離
+        // 演出時場地的霧（fogColor / fogNear / fogFar）：useFog = false 改用場地變暗（darkPulse），不疊這層霧
+      useFog: false,
+      // 拉近：沿著目前鏡頭的方向，拉到目前距離 × zoomRate，但不比 distance（公尺）更近；命中鏡頭也用同樣的距離
         distance: 3,
         zoomRate: 0.5,
         spotFadeIn: 10, // 聚光燈亮起幀數；鏡頭開始拉回時同步淡出
@@ -324,7 +336,7 @@ class FighterViewer {
         di: 'Numpad6', // 動力衝擊（自由模式另有 R）
         // 絕招（SA）= 方向指令 + 攻擊鍵（moveSets.js 的 command）
         // 除錯：主鍵盤 4 ~ 9 直接出絕招（SG 照樣消耗）
-        debugSupers: { Digit4: 'dodge_step', Digit5: 'kick_ball', Digit6: 'wind_step', Digit7: 'dog_bear', Digit8: 'shake_head', Digit9: 'monkey_yarn' },
+        debugSupers: { Digit4: 'dodge_step', Digit5: 'kick_ball', Digit6: 'wind_step', Digit7: 'monkey_yarn', Digit8: 'dog_bear', Digit9: 'shake_head' },
       },
       freeSupers: { KeyQ: 'dodge_step', KeyE: 'kick_ball' }, // 自由模式的絕招快捷鍵（方向指令 S → D / S → A 照常可以用）
       p2AttackKey: 'NumpadAdd', // 按著數字鍵盤 + 再按出招鍵 = P2 出招
@@ -354,7 +366,8 @@ class FighterViewer {
     this.loadingPercentEl = this.loadingEl.querySelector('.js-loading-percent') // 載入中 XX%...
     this.loadingTaskEl = this.loadingEl.querySelector('.js-loading-task') // 正在做什麼（小字）
     this.keycapEls = document.querySelectorAll('[data-key]')
-    this.helpDockEl = document.querySelector('#helpDock')
+    this.helpMenuEl = document.querySelector('#helpMenu') // 操作說明（主選單 → 操作說明）
+    this.helpBodyEl = this.helpMenuEl?.querySelector('.js-help-body')
     this.menuEl = document.querySelector('#mainMenu') // 主選單（Esc）
     this.tintEls = { glow: document.querySelector('.js-tint-glow'), flash: document.querySelector('.js-tint-flash') } // 第一人稱畫面四周染色
     this.isMenuOpen = false // 主選單開著：遊戲暫停、遊戲按鍵不理
@@ -383,6 +396,7 @@ class FighterViewer {
         getSuperStartup: (fighter, key) => this._getSuperStartup(fighter, key),
       }),
     }
+    this.ai.p1.setLevel('Lv3') // AI 預設是 Lv0（什麼都不做）；P1 的 AI 操作維持以前的預設 Lv3（P2 跟著回合的 Lv）
     this.pendingDash = { p1: 0, p2: 0 } // 格鬥模式連按兩下方向鍵：衝刺方向（世界座標），下一幀遊戲邏輯取走
     this.mouseChord = null // 等另一個滑鼠鍵中：{ button, timer }（見 _onMouseButton）
     this.lastTap = { p1: { code: '', time: 0 }, p2: { code: '', time: 0 } } // 上一次按下的方向鍵，判斷連按用
@@ -397,6 +411,7 @@ class FighterViewer {
     this.shake = null // 受擊搖晃中：{ fighters, time, duration（秒）, cycles, amplitude }
     this.accumulator = 0 // 尚未消化的時間，累積滿 1/60 秒就推進 1 幀
     this.superDim = 0 // 絕招演出的變暗程度（0 = 正常、1 = 暗到 dimLevel）
+    this.pulse = null // 場地變暗中（darkPulse）：{ fighter, time（幀）, from, to, frames }
     this.superFogAmount = 0 // 絕招演出的霧濃度 0 ~ 1（場地的霧：平常是地平線霧，演出時漸變成演出的霧，人物不受影響）
     // 以下在 _setupScene 建立（engine/）：
     //   sky 天空與霧、environment 場景模型與物件、cameraShaker 晃鏡頭、cameraCollision 鏡頭避開物體、
@@ -413,7 +428,7 @@ class FighterViewer {
       isFree: () => this.freeMode.isActive,
       onClose: () => this._setMoveListOpen(false),
     })
-    // 回合流程：Ready → Fight → 打倒 P2（You Win → 走回開場位置 → 電腦難度 +1）/ 被打倒（從頭開始 / 再接再勵）
+    // 回合流程：Ready → Fight → 打倒 P2（You Win → 飛回開場位置 → 電腦難度 +1）/ 被打倒（從頭開始 / 再接再勵）
     this.round = new Round({
       levels: Object.keys(AI_LEVELS),
       onFight: () => this.sound.play('roundJingle', 0, null, this.roundSounds.start),
@@ -421,7 +436,7 @@ class FighterViewer {
       onWinDone: () => this._startWalkBack(),
       onLoseChoice: isRestart => this._startRound({ level: isRestart ? 1 : this.round.level }),
     })
-    this.walkBack = null // 打贏後兩人走回開場位置中：{ items: [{ fighter, target, isUp }] }
+    this.walkBack = null // 打贏後兩人回到開場位置中：{ isUp（P2 起身完了）, hop（飛回去中）}
     this.sound = new Sound({ files: this.sounds })
     this.isLoading = false
     this.params = {
@@ -460,7 +475,7 @@ class FighterViewer {
       showDebug: false, // 除錯顯示（O）：X 軸刻度尺與座標 + 判定框 + 左右邊界牆
       cameraCollision: false, // 鏡頭避開物體（B）：注視點和鏡頭之間被場景擋住時，鏡頭拉近到物體前面
       showXray: false, // 透視剪影（X，預設關閉）：鏡頭跟隨的人（自由模式跟隨的人、格鬥模式 P1）被場景擋住時，畫出剪影
-      showInputs: true, // P1 按鍵紀錄顯示（I）
+      showInputs: true, // P1 按鍵紀錄顯示（P 跟著幀數表一起；GUI 可以單獨開關）
       showFrameMeter: true, // 幀數表 + 連段傷害顯示（P）
       place: '室外', // 室內 / 室外（換場景時照場景設定的 place）
       navSlot: 'p2', // AI 導航：誰走（GUI「AI 導航」）
@@ -531,7 +546,8 @@ class FighterViewer {
     const closeOthers = (popup, isOpen) => {
       if (isOpen) this.popups.forEach(other => other !== popup && other.isOpen && other.toggle(false))
     }
-    this.popups = ['#help', '#debugHelp'].filter(el => document.querySelector(el)).map(el => new Popup({ el, onToggle: closeOthers }))
+    this.helpMenuEl?.querySelector('.js-help-close')?.addEventListener('click', () => this._setHelpOpen(false))
+    this.popups = ['#debugHelp'].filter(el => document.querySelector(el)).map(el => new Popup({ el, onToggle: closeOthers }))
     // 滑鼠右鍵是重攻擊：不跳出瀏覽器的右鍵選單
     window.addEventListener('contextmenu', e => e.preventDefault())
     // 主選單的按鈕
@@ -567,6 +583,7 @@ class FighterViewer {
         e.preventDefault()
         if (e.repeat || performance.now() - this.menuOpenedAt <= 300) return
         if (this.moveList.isOpen) this._setMoveListOpen(false) // 招式表：先回到主選單
+        else if (this.isHelpOpen) this._setHelpOpen(false) // 操作說明：先回到主選單
         else this._setMenuOpen(!this.isMenuOpen)
         return
       }
@@ -577,7 +594,7 @@ class FighterViewer {
       // 出招鍵：按著數字鍵盤 + = P2 出招，否則 P1；該玩家由 AI 操作時不理會
       const isAttackKey = this._isAttackKey(e.code)
       const slot = isAttackKey && this.keys.has(this.p2AttackKey) ? 'p2' : 'p1'
-      if (!e.repeat && isAttackKey && !this.params[`${slot}AI`]) {
+      if (!e.repeat && isAttackKey && !this.params[`${slot}AI`] && this._canFightInput()) {
         if (e.code === this.p1Keys.light) this._pressAttack(slot, 'light')
         if (e.code === this.p1Keys.medium) this._pressAttack(slot, 'medium')
         if (e.code === this.p1Keys.heavy) this._pressAttack(slot, 'heavy')
@@ -601,7 +618,6 @@ class FighterViewer {
       if (!e.repeat && e.code === 'Digit0') this._togglePause() // 主鍵盤 0（數字鍵盤 0 是衝刺取消）
       // 介面 / 除錯 / AI / 遊戲速度快捷鍵；在 GUI 輸入框打字時不觸發
       if (!e.target.closest?.('input, textarea, select')) {
-        if (!e.repeat && e.code === 'KeyI') this._setInputsVisible(!this.params.showInputs)
         if (!e.repeat && e.code === 'KeyP') this._setFrameMeterVisible(!this.params.showFrameMeter)
         if (!e.repeat && e.code === 'KeyO') this._setDebugVisible(!this.params.showDebug)
         if (!e.repeat && e.code === 'KeyX') this._setXrayVisible(!this.params.showXray)
@@ -619,6 +635,7 @@ class FighterViewer {
         // 遊戲速度：主鍵盤 Backspace 左邊的 - / =（數字鍵盤的 - + 不算，e.code 不同）；按住會連續調
         if (e.code === 'Minus') this._changeTimeScale(-this.timeScaleStep)
         if (e.code === 'Equal') this._changeTimeScale(this.timeScaleStep)
+        if (!e.repeat && e.code === 'Backspace') this._changeTimeScale(1 - this.params.timeScale) // 遊戲速度回到 1x
       }
       // 方向鍵、空白鍵預設會捲動頁面（空白鍵也會按到 GUI 上有焦點的按鈕）
       if (Object.values(this.p2Keys).includes(e.code) || [this.p1Keys.jump].flat().includes(e.code)) e.preventDefault() // ↓ 也會捲動頁面
@@ -640,6 +657,11 @@ class FighterViewer {
       this._updateMotions()
       this._updateKeycaps()
     })
+  }
+
+  /** 格鬥模式還沒開打（Ready → Fight 字幕中、等開始、You Win 後）：出招鍵不理；自由模式沒有回合，照常 */
+  _canFightInput() {
+    return this.freeMode.isActive || this.round.isFighting
   }
 
   /** 出招鍵（輕 / 中 / 重 / 動力衝擊 / 衝刺取消 / 絕招）：P1 直接按、P2 按著數字鍵盤 + 按同一組鍵 */
@@ -697,14 +719,15 @@ class FighterViewer {
     return key
   }
 
-  /** 幀數表 + 連段傷害顯示 / 收合（P、GUI「顯示幀數表」）；下方的操作說明 (?) 不受影響 */
+  /** 幀數表 + 連段傷害 + 左上的按鍵紀錄顯示 / 收合（P、GUI「顯示幀數表」）；下方的除錯 (bug) 不受影響 */
   _setFrameMeterVisible(isVisible) {
     this.params.showFrameMeter = isVisible
     document.querySelectorAll('#frameMeter, #comboDebug').forEach(el => el.classList.toggle('is_uiHide', !isVisible))
     this.guiControllers?.showFrameMeter.updateDisplay()
+    this._setInputsVisible(isVisible) // 按鍵紀錄跟著一起（GUI「顯示按鍵紀錄」可以單獨開關）
   }
 
-  /** P1 按鍵紀錄顯示 / 收合（I、GUI） */
+  /** P1 按鍵紀錄顯示 / 收合（P 跟著幀數表一起、GUI 單獨開關） */
   _setInputsVisible(isVisible) {
     this.params.showInputs = isVisible
     this.inputHistory.setVisible(isVisible)
@@ -801,6 +824,17 @@ class FighterViewer {
 
   /** 主選單開著時的按鍵：W / ↑、S / ↓ 上下選（頭尾循環）、F 確定（Enter / 空白鍵由按鈕本身的 click 處理） */
   _onMenuKey(e) {
+    if (this.isHelpOpen) {
+      // 操作說明：W / S（↑ / ↓）往上 / 往下捲、F 返回
+      const scroll = { KeyW: -1, ArrowUp: -1, KeyS: 1, ArrowDown: 1 }[e.code]
+      if (scroll) {
+        e.preventDefault()
+        this.helpBodyEl?.scrollBy({ top: scroll * 120, behavior: 'smooth' })
+      } else if (e.code === 'KeyF' && !e.repeat) {
+        this._setHelpOpen(false)
+      }
+      return
+    }
     if (this.moveList.isOpen) {
       // 招式表：A / D（← / →）換頁、W / S（↑ / ↓）往上 / 往下捲、1 ~ 4 直接跳頁、F 返回
       const turn = { KeyA: -1, ArrowLeft: -1, KeyD: 1, ArrowRight: 1 }[e.code]
@@ -853,6 +887,24 @@ class FighterViewer {
     if (!this.moveList.isOpen) this._showMenuFocus()
   }
 
+  /** 操作說明是否開著（蓋在主選單上） */
+  get isHelpOpen() {
+    return !!this.helpMenuEl && !this.helpMenuEl.hidden
+  }
+
+  /** 操作說明開關：跟招式表一樣蓋在主選單上，關掉回到主選單 */
+  _setHelpOpen(isOpen) {
+    if (!this.helpMenuEl) return
+    this.helpMenuEl.hidden = !isOpen
+    this.menuEl.hidden = isOpen
+    if (isOpen) {
+      this.helpBodyEl?.scrollTo({ top: 0 })
+      this.helpMenuEl.querySelector('.js-help-close')?.focus({ preventScroll: true })
+    } else {
+      this._showMenuFocus()
+    }
+  }
+
   /** 主選單按鈕：繼續 / 重新開始 / 招式表 / 切換全螢幕 / 操作說明 */
   _onMenuAction(action) {
     if (action === 'resume') {
@@ -867,8 +919,7 @@ class FighterViewer {
       if (document.fullscreenElement) document.exitFullscreen?.()
       else document.documentElement.requestFullscreen?.().catch(() => {})
     } else if (action === 'help') {
-      this._setMenuOpen(false, { isRelock: false }) // 游標留著，可以捲動、關掉操作說明
-      this.popups.find(p => p.root.id === 'help')?.toggle(true)
+      this._setHelpOpen(true)
     }
   }
 
@@ -904,7 +955,7 @@ class FighterViewer {
   }
 
   /**
-   * 死亡動畫播完（Combat hooks.onKO）：P2 → You Win（之後走回開場位置、電腦難度 +1、下一局）；P1 → 從頭開始 / 再接再勵的選單
+   * 死亡動畫播完（Combat hooks.onKO）：P2 → You Win（之後飛回開場位置、電腦難度 +1、下一局）；P1 → 從頭開始 / 再接再勵的選單
    * 自由模式不算
    */
   _onKO(slot) {
@@ -928,58 +979,78 @@ class FighterViewer {
   }
 
   /**
-   * You Win 結束：P2 起身，兩人面向對方走回開場位置（往對手走播前進、遠離播後退）
+   * You Win 結束：P2 起身，之後兩人跟切回格鬥模式（V）一樣，播跳躍的滯空姿勢沿小弧線飛回開場位置、轉向對方
    * 這段期間格鬥邏輯不推進，由 _updateWalkBack 直接播動作、移動位置
    */
   _startWalkBack() {
     // 不用 resetAll：它會讓 P2 先站起來（idle），再淡入躺著的姿勢起身，看起來會閃一下
     this.p1.resetToIdle()
-    const half = this.startGap / 2
     this.p1.faceTo(this.p2, true)
     this.p2.faceTo(this.p1, true)
-    // P2：躺著，用平時被打飛後的起身動作站起來（沒有起身動作就直接走）；P1 站著就直接走
+    // P2：躺著，用平時被打飛後的起身動作站起來（沒有起身動作就直接飛回去）；P1 站著等
     const isP2Lying = this.p2.playPose('getUp', { isOnce: true })
-    this.walkBack = {
-      items: [
-        { fighter: this.p1, target: -half, isUp: true },
-        { fighter: this.p2, target: half, isUp: !isP2Lying },
-      ],
-    }
+    this.walkBack = { isUp: !isP2Lying, hop: null } // hop：飛回去中 { time, duration, items }（見 _makeHopItems）
   }
 
-  /** 走回開場位置（每個畫面，真實時間）：起身中只播動作；兩人都到了（P2 也站起來了）→ 電腦難度 +1、開下一局 */
+  /** 回到開場位置（每個畫面，真實時間）：P2 起身中只播動作；站起來後兩人一起沿弧線飛回去 → 電腦難度 +1、開下一局 */
   _updateWalkBack(delta) {
-    let isAllDone = true
-    this.walkBack.items.forEach(item => {
-      const { fighter, target } = item
-      fighter.mixer.update(delta)
-      if (!item.isUp) {
-        item.isUp = fighter.isPoseDone
-        isAllDone = false
-      } else {
-        const diff = target - fighter.x
-        const dir = Math.sign(diff)
-        if (dir) {
-          const isForward = dir === fighter.facingSign
-          const speed = fighter.moveSpeed * (isForward ? 1 : fighter.backSpeedRate)
-          fighter.x += dir * Math.min(Math.abs(diff), speed * delta)
-          fighter.playLoop(isForward ? 'walk' : 'walkBack')
-          isAllDone = false
-        } else {
-          fighter.playLoop('idle')
-        }
-      }
-      fighter.model.updateMatrixWorld(true)
-      fighter.updateBoxes()
+    const wb = this.walkBack
+    const fighters = [this.p1, this.p2]
+    if (!wb.isUp) {
+      fighters.forEach(fighter => fighter.mixer.update(delta))
+      wb.isUp = this.p2.isPoseDone
+    } else {
+      wb.hop ??= { time: 0, duration: this.freeMode.enterTime, items: this._makeHopItems() }
+      wb.hop.time = Math.min(wb.hop.duration, wb.hop.time + delta)
+      this._applyHop(wb.hop.items, wb.hop.time / wb.hop.duration, delta)
+    }
+    fighters.forEach(fighter => {
       // 渲染後的還原（restoreFrame）會回到記錄的那一幀：記錄成現在的位置與姿勢
       fighter.captureFrame()
       fighter.captureFrame()
     })
     this._followCamera(delta)
-    if (!isAllDone) return
+    if (!wb.hop || wb.hop.time < wb.hop.duration) return
     this.walkBack = null
     this.round.levelUp()
     this._startRound()
+  }
+
+  /**
+   * 飛回開場位置的兩人（自由 → 格鬥模式的過渡、打贏後回到開場位置共用）：記下現在的位置與方向、開場位置（x = ±startGap / 2、面向對方）
+   * @returns {{ fighter, from, to, fromRot, toRot }[]}
+   */
+  _makeHopItems() {
+    const half = this.startGap / 2
+    const toRot = { p1: Math.PI / 2, p2: -Math.PI / 2 } // 開場 P1 在左面向右、P2 在右面向左
+    return [['p1', -half], ['p2', half]].map(([slot, x]) => {
+      const fighter = this[slot]
+      fighter.playLoop('jump') // 跳躍動畫的時間由 _applyHop 控制（timeScale 0）
+      return { fighter, from: fighter.model.position.clone(), to: new THREE.Vector3(x, 0, 0), fromRot: fighter.model.rotation.y, toRot: toRot[slot] }
+    })
+  }
+
+  /**
+   * 飛回去的一個畫面：位置沿弧線（最高 fightReturn.arcHeight）、方向轉最短角度、跳躍動畫起跳 → 落地之間跟著進度播
+   * @param {number} t 進度 0 ~ 1
+   * @param {number} delta 這個畫面的秒數（上一個動作淡出到跳躍動作用）
+   * @returns {number} 緩動後的進度（鏡頭內插用）
+   */
+  _applyHop(items, t, delta = 0) {
+    const k = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2 // 先加速再減速
+    items.forEach(({ fighter, from, to, fromRot, toRot }) => {
+      const pos = fighter.model.position.lerpVectors(from, to, k)
+      pos.y += Math.sin(Math.PI * k) * this.fightReturn.arcHeight
+      const diff = Math.atan2(Math.sin(toRot - fromRot), Math.cos(toRot - fromRot))
+      fighter.model.rotation.y = fromRot + diff * k
+      const { animTakeoff, animLand, animFps } = fighter.jump
+      const action = fighter.actions.jump
+      if (action) action.time = (animTakeoff + (animLand - animTakeoff) * k) / animFps
+      fighter.mixer.update(delta) // 跳躍動作 timeScale 0：時間停在上面設的位置，只有淡入淡出往前走
+      fighter.model.updateMatrixWorld(true)
+      fighter.updateBoxes() // 推擠框跟著（腳底橢圓、除錯顯示）
+    })
+    return k
   }
 
   /** P2 電腦難度（GUI「P2 電腦難度」）：Lv 跟著換（之後打贏再從這裡 +1） */
@@ -1393,8 +1464,50 @@ class FighterViewer {
     this.sky.setDarkFog({ enabled: darkFog, near: darkFogNear, far: Math.max(darkFogNear + 0.1, darkFogFar), skyDarken: darkFogSky, color: darkFogColor })
   }
 
-  /** 黑暗霧的中心：人物胸口（自由模式 = 鏡頭跟隨的人，格鬥模式 = P1） */
+  /**
+   * 場地變暗開始（絕招發動的第 1 幀）：黑暗霧以 fighter 為中心，from → to 公尺，frames 幀後關掉（回到 GUI 的黑暗霧設定）
+   * 遊戲幀計時：跟著遊戲速度、暫停；絕招演出凍結時照樣走
+   * @param {{ from: number, to: number, frames: number }} cfg 例如 darkPulse.super
+   */
+  _startDarkPulse(fighter, { from, to, frames }) {
+    this.pulse = { fighter, time: 0, from, to, frames }
+    this._applyDarkPulse()
+  }
+
+  /** 每個畫面推進場地變暗；時間到就關掉 */
+  _updateDarkPulse(gameDelta) {
+    const p = this.pulse
+    if (!p) return
+    p.time += gameDelta * FPS
+    if (p.time >= p.frames) {
+      this._endDarkPulse()
+      return
+    }
+    this._applyDarkPulse()
+  }
+
+  /** 第 1 幀全暗距離 from、最後一幀拉到 to（先慢後快，一開始暗得比較久）；天空的暗度跟著淡掉，關掉時不會突然變亮 */
+  _applyDarkPulse() {
+    const { fighter, time, from, to, frames } = this.pulse
+    const { near, color, skyDarken } = this.darkPulse
+    const k = Math.min(1, time / Math.max(1, frames - 1)) ** 2
+    this.sky.setDarkFog({ enabled: true, near, far: Math.max(near + 0.1, THREE.MathUtils.lerp(from, to, k)), skyDarken: skyDarken * (1 - k), color })
+    this.sky.setFogCenter(fighter.model.position.clone().setY(fighter.model.position.y + 1))
+  }
+
+  _endDarkPulse() {
+    if (!this.pulse) return
+    this.pulse = null
+    this._applyDarkFog()
+  }
+
+  /** 黑暗霧的中心：人物胸口（自由模式 = 鏡頭跟隨的人，格鬥模式 = P1）；場地變暗中 = 放招的人 */
   _updateDarkFogCenter() {
+    if (this.pulse) {
+      const pos = this.pulse.fighter.model.position
+      this.sky.setFogCenter(pos.clone().setY(pos.y + 1))
+      return
+    }
     if (!this.params.darkFog) return
     // 中心在人物身上（自由模式 = 鏡頭跟隨的人，格鬥模式 = P1）；還沒有人物時用鏡頭
     const fighter = this.freeMode.isActive ? this[this.freeMode.followSlot] : this.p1
@@ -1408,7 +1521,8 @@ class FighterViewer {
    */
   _updateFighterFog() {
     const main = this.freeMode.isActive ? this[this.freeMode.followSlot] : this.p1
-    ;[this.p1, this.p2].filter(Boolean).forEach(f => f.setFogged(f !== main, material => this.sky.patchMaterial(material)))
+    // 場地變暗中：兩個人都不被霧蓋住（只有場地變暗）
+    ;[this.p1, this.p2].filter(Boolean).forEach(f => f.setFogged(!this.pulse && f !== main, material => this.sky.patchMaterial(material)))
   }
 
   /**
@@ -1480,6 +1594,7 @@ class FighterViewer {
    * 中間的顏色與距離線性漸變
    */
   _applySuperFog(amount) {
+    if (!this.superCamera.useFog) amount = 0
     this.superFogAmount = amount
     if (!this.sky) return
     const { horizonFog, fogNear, fogFar } = this.params
@@ -1506,10 +1621,10 @@ class FighterViewer {
       el: this.stageEl,
       skies: this.skies,
       skyOptions: { rotation: skyRotation, cloudCover, horizonFog: { enabled: horizonFog, near: fogNear, far: fogFar } },
-      atmosphere: { isRunning: true, speed: 8, nightBright: 1, weather: '雨天' }, // 時間預設會流動，每秒過 8 分鐘；晚上人物跟場景一樣亮；預設雨天
+      atmosphere: { isRunning: true, speed: 5, nightBright: 1, weather: '晴天' }, // 時間預設會流動，每秒過 5 分鐘；晚上人物跟場景一樣亮；預設晴天
       scenes: this.scenes,
-      // 格鬥鏡頭一開始的位置（注視點 [0, 1, 0] 不變）：比 GameCore 預設 [0, 1.4, 4.5] 近約滾輪 2 格（距離 × 0.95²）
-      view: { position: [0, 1.36, 4.06] },
+      // 格鬥鏡頭一開始的位置：比 GameCore 預設 [0, 1.4, 4.5] 近約滾輪 2 格（距離 × 0.95²）；鏡頭與注視點一起往上 fightCameraY - 1（人物在畫面裡往下，腳下留空少一點）
+      view: { position: [0, 0.36 + this.fightCameraY, 4.06], target: [0, this.fightCameraY, 0] },
       lights: { shadowHalfWidth: this.stageHalfWidth + 2 }, // 陰影範圍涵蓋整個場地寬度
       cameraShake: { duration: this.cameraShake.frames / FPS, frequency: this.cameraShake.frequency },
       hooks: {
@@ -1681,6 +1796,7 @@ class FighterViewer {
       if (trim) clip = trimClip(clip, trim.start ?? 0, trim.end ?? 0, FPS)
       const speed = this.speedAnims[key]
       if (speed) clip = speedUpClip(clip, speed.to, speed.rate, FPS)
+      if (trim?.padStart || trim?.padEnd) clip = padClip(clip, trim.padStart, trim.padEnd, FPS)
       clips[key] = makeInPlace(clip, {
         isRootMotion: this.rootMotionAnims.includes(key),
         isFlattenRise: this.flattenRiseAnims.includes(key),
@@ -1774,10 +1890,10 @@ class FighterViewer {
     navFolder.add(this.params, 'showNav').name('顯示可走範圍與路徑').onChange(v => this._setNavDebugVisible(v))
 
     const viewFolder = gui.addFolder('顯示 / 播放').close()
-    this.guiControllers.timeScale = viewFolder.add(this.params, 'timeScale', 0, 2, 0.05).name('遊戲速度（- / =）')
+    this.guiControllers.timeScale = viewFolder.add(this.params, 'timeScale', 0, 2, 0.05).name('遊戲速度（- / =，Backspace 回 1x）')
     this.pauseController = viewFolder.add(this.params, 'paused').name('暫停（主鍵盤 0）')
-    this.guiControllers.showInputs = viewFolder.add(this.params, 'showInputs').name('顯示按鍵紀錄（I）').onChange(v => this._setInputsVisible(v))
-    this.guiControllers.showFrameMeter = viewFolder.add(this.params, 'showFrameMeter').name('顯示幀數表 + 連段傷害（P）').onChange(v => this._setFrameMeterVisible(v))
+    this.guiControllers.showInputs = viewFolder.add(this.params, 'showInputs').name('顯示按鍵紀錄').onChange(v => this._setInputsVisible(v))
+    this.guiControllers.showFrameMeter = viewFolder.add(this.params, 'showFrameMeter').name('顯示幀數表 + 連段傷害 + 按鍵紀錄（P）').onChange(v => this._setFrameMeterVisible(v))
     this.guiControllers.showXray = viewFolder.add(this.params, 'showXray').name('被擋住時透視角色（X）')
     this.guiControllers.cameraCollision = viewFolder.add(this.params, 'cameraCollision').name('鏡頭避開物體（B）').onChange(v => this._setCameraCollision(v))
     this.guiControllers.showDebug = viewFolder.add(this.params, 'showDebug').name('座標、判定框、邊界牆、骨架（O）').onChange(v => this._setDebugVisible(v))
@@ -1821,23 +1937,26 @@ class FighterViewer {
     baseFolder.add({ reset: () => this.combat.resetGauges() }, 'reset').name('重置血量與量條')
 
     const regenFolder = folder.addFolder('回復 / 消耗（每 60 幀)').close()
+    addGauge(regenFolder, 'rushBars', '衝刺取消消耗 DG 格', 0, p1.dgMaxBars, 1)
     addGauge(regenFolder, 'dgRegen', 'DG 回復', 0, 12000, 100)
     addGauge(regenFolder, 'sgRegen', 'SG 回復', 0, 3000, 50)
-    addGauge(regenFolder, 'wlDecay', 'WL 移除', 0, 2000, 50)
-    addGauge(regenFolder, 'rushBars', '衝刺取消消耗 DG 格數', 0, p1.dgMaxBars, 1)
+    addGauge(regenFolder, 'wlDecay', 'WL 回復', 0, 2000, 50)
     addGauge(regenFolder, 'emptyRushWL', 'WL 增加: 取消溢出', 0, 5000, 100)
     addGauge(regenFolder, 'overflowPerWL', 'WL 增加: 防禦溢出', 1, 100, 1)
-    addGauge(regenFolder, 'overdrawHpRate', 'DG 透支: 另扣 WL 的幾成血', 0, 1, 0.05)
-    addGauge(regenFolder, 'superOverdrawHpRate', 'SA 削到透支: 另扣 WL 的幾成血', 0, 1, 0.05)
-    addGauge(regenFolder, 'dgEmptyDelay', 'DG溢出後，回復CD', 0, 600, 10)
+    addGauge(regenFolder, 'overdrawHpRate', 'DG 透支: 被攻擊扣WL%血', 0, 1, 0.05)
+    addGauge(regenFolder, 'superOverdrawHpRate', 'DG 透支: 被SA扣WL%血', 0, 1, 0.05)
+    addGauge(regenFolder, 'dgEmptyDelay', 'DG透支後，DG 回復CD', 0, 600, 10)
     addGauge(regenFolder, 'blockDgDelay', '防禦成功後，DG 回復CD', 0, 300, 5)
     addGauge(regenFolder, 'rushDgDelay', '衝刺取消後，DG 回復CD', 0, 300, 5)
     addGauge(regenFolder, 'wlDgDelay', '扣白血時，DG 回復CD', 0, 300, 5)
+    addGauge(regenFolder, 'wlDecayDelay', '扣白血時，WL 回復CD', 0, 600, 10)
+    addGauge(regenFolder, 'burnoutSuperDgDelay', '虛格中被SA打/防，虛格DG 回復CD', 0, 300, 5)
 
     // 招式傷害：擊中時敵血量減少（空中重攻擊跟著重拳）
     const damageFolder = folder.addFolder('招式傷害').close()
     const damageNames = { light: '輕拳', medium: '中拳', heavy: '重拳（含空中重攻擊、重連擊）', DI: '動力衝擊' }
     Object.entries(damageNames).forEach(([key, name]) => damageFolder.add(rules.damage, key, 0, 3000, 10).name(name))
+    damageFolder.add(rules, 'diCounterRate', 1, 3, 0.1).name('反 DI 傷害倍率')
 
     // SA：消耗 SG 格數 → 整招總共削 DG 格數（平均分到每一下）；招式沒寫總傷害 / 最低補正時的預設值
     const superFolder = folder.addFolder('SA（整招總量）').close()
@@ -1845,12 +1964,6 @@ class FighterViewer {
     superFolder.add(rules, 'superDgDelay', 0, 600, 10).name('SA 削 DG 後，DG 回復CD')
     superFolder.add(rules, 'superDamage', 0, 10000, 100).name('預設總傷害（招式沒寫）')
     superFolder.add(rules, 'superMinScaling', 0, 1, 0.05).name('預設最低補正（招式沒寫）')
-
-    // 連段補正：這招打中後，同一連段下一擊的傷害倍率（累乘），最低 minScaling
-    const scalingFolder = folder.addFolder('連段補正').close()
-    Object.entries(damageNames).forEach(([key, name]) => scalingFolder.add(rules.scaling, key, 0, 1, 0.05).name(name))
-    scalingFolder.add(rules, 'rushScaling', 0, 1, 0.05).name('衝刺取消')
-    scalingFolder.add(rules, 'minScaling', 0, 1, 0.05).name('最低補正')
   }
 
   /**
@@ -1883,7 +1996,13 @@ class FighterViewer {
    * 命中（Combat 呼叫）：鏡頭晃動；格鬥模式另有命中鏡頭（第 1 段打中拉近、打飛那一下拉回）與受擊搖晃
    * 自由模式沒有命中鏡頭；受擊搖晃是沿 z 軸搖，自由模式會跟走位衝突，不做
    */
-  _onHit(attacker, target, { move, isLaunch, isBlock, isAbsorb, isWallSplat, clash, hitstop }) {
+  _onHit(attacker, target, { move, isLaunch, isBlock, isAbsorb, isWallSplat, isClash, clash, hitstop }) {
+    // 相殺（雙方攻擊判定互碰）：晃一下鏡頭、雙方一起震一下
+    if (isClash) {
+      this.cameraShaker.start(0.04, hitstop / FPS)
+      if (!this.freeMode.isActive) this._startShake([attacker, target], hitstop, 1)
+      return
+    }
     this.freeMode.faceAttacker(attacker, target) // 自由模式：鏡頭跟隨的人被攻擊（含被防禦）→ 鏡頭平滑轉向攻擊方
     if (clash) {
       // 動力衝擊對撞：整段頓幀劇烈搖晃（雙方一起搖 + 晃鏡頭）
@@ -1928,6 +2047,7 @@ class FighterViewer {
    */
   _onSuperStart(fighter, key) {
     this.slowTime = null
+    this._startDarkPulse(fighter, this.darkPulse.super) // 場地突然變暗，只剩放招的人周圍
     if (!this.freeMode.isActive) {
       if (this.hitCam?.hold != null) this._endHitCamera() // 特寫中放絕招：先回到一般鏡頭，演出結束才回得去
       this._startCinematic(fighter, key)
@@ -1946,7 +2066,7 @@ class FighterViewer {
     const airY = Math.max(this.p1.y, this.p2.y)
     const mid = (this.p1.x + this.p2.x) / 2
     const dx = (mid - this.controls.target.x) * rate
-    const dy = (1 + airY * 0.45 - this.controls.target.y) * rate
+    const dy = (this.fightCameraY + airY * 0.45 - this.controls.target.y) * rate
     this.controls.target.x += dx
     this.controls.target.y += dy
     this.camera.position.x += dx
@@ -2181,41 +2301,21 @@ class FighterViewer {
     if (this.freeMode.isFirstPerson) this.freeMode.toggleFirstPerson() // 先回到第三人稱（模型顯示），再飛回去
     this._setMouseLook(false)
     this._moveToFightSpot() // 有格鬥位置：先把場景換到最近的那個點（畫面不動），兩人再飛過去
-    const half = this.startGap / 2
-    const toRot = { p1: Math.PI / 2, p2: -Math.PI / 2 } // 開場 P1 在左面向右、P2 在右面向左
-    const items = [['p1', -half], ['p2', half]].map(([slot, x]) => {
-      const fighter = this[slot]
-      fighter.playLoop('jump') // 跳躍動畫的時間由這裡控制（timeScale 0）
-      return { fighter, from: fighter.model.position.clone(), to: new THREE.Vector3(x, 0, 0), fromRot: fighter.model.rotation.y, toRot: toRot[slot] }
-    })
     this.returning = {
       time: 0,
       duration: this.freeMode.enterTime,
-      items,
+      items: this._makeHopItems(),
       camFrom: { pos: this.camera.position.clone(), target: this.controls.target.clone() },
       camTo: { pos: this.defaultCamera.pos.clone(), target: this.defaultCamera.target.clone() },
     }
   }
 
-  /** 過渡每個畫面：位置沿弧線、方向轉最短角度、鏡頭位置與注視點一起內插；跑完才真的切回格鬥模式 */
+  /** 過渡每個畫面：兩人沿弧線飛回去（_applyHop），鏡頭位置與注視點一起內插；跑完才真的切回格鬥模式 */
   _updateFightReturn(realDelta) {
     const r = this.returning
     r.time = Math.min(r.duration, r.time + realDelta)
     const t = r.time / r.duration
-    const k = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2 // 先加速再減速
-    const { animTakeoff, animLand, animFps } = this.p1.jump
-    r.items.forEach(({ fighter, from, to, fromRot, toRot }) => {
-      const pos = fighter.model.position.lerpVectors(from, to, k)
-      pos.y += Math.sin(Math.PI * k) * this.fightReturn.arcHeight
-      const diff = Math.atan2(Math.sin(toRot - fromRot), Math.cos(toRot - fromRot))
-      fighter.model.rotation.y = fromRot + diff * k
-      // 跳躍動畫：起跳 → 落地之間跟著進度播
-      const action = fighter.actions.jump
-      if (action) action.time = (animTakeoff + (animLand - animTakeoff) * k) / animFps
-      fighter.mixer.update(0)
-      fighter.model.updateMatrixWorld(true)
-      fighter.updateBoxes() // 推擠框跟著（腳底橢圓、除錯顯示）
-    })
+    const k = this._applyHop(r.items, t)
     this.camera.position.lerpVectors(r.camFrom.pos, r.camTo.pos, k)
     this.controls.target.lerpVectors(r.camFrom.target, r.camTo.target, k)
     this.camera.lookAt(this.controls.target)
@@ -2246,9 +2346,9 @@ class FighterViewer {
     if (!isOn) this.controls.enableZoom = true // 第一人稱時關掉的縮放還原
   }
 
-  /** 操作說明 / 除錯視窗切換成自由 / 格鬥模式的內容 */
+  /** 操作說明 / 除錯視窗切換成自由 / 格鬥模式的內容（data-mode，見 index.css） */
   _setHelpMode(isFree) {
-    this.helpDockEl.classList.toggle('is_free', isFree)
+    document.body.classList.toggle('is_freeMode', isFree)
   }
 
   /** 自由模式的 Esc：立刻取消所有出拳、招式（位置、面向保留），停掉音效、特效、晃鏡頭與輸入預約 */
@@ -2454,6 +2554,7 @@ class FighterViewer {
     this.superDim = 0
     this._applyStageLight()
     this._applySuperFog(0)
+    this._endDarkPulse()
     this.hitEffect.clear()
     this._stopShake()
     this.cameraShaker.stop()
@@ -2618,20 +2719,20 @@ class FighterViewer {
     const isFree = this.freeMode.isActive
     this.isFreeFrame = isFree // 渲染後還原姿勢時要知道這個畫面是哪種模式（_afterRender）
     // 回合流程（Ready → Fight、You Win 倒數）：主選單 / 暫停時不走
-    if (fighters.length && !isFree && !this.returning && !this.isMenuOpen && !this.params.paused) this.round.update(realDelta)
+    if (fighters.length && !isFree && !this.returning && !this.isMenuOpen && !this.isGamePaused) this.round.update(realDelta)
     if (fighters.length && this.returning) {
       this._updateFightReturn(realDelta) // 自由 → 格鬥模式的過渡：遊戲不推進
       this.footMarker.update()
     } else if (fighters.length && isFree) {
       this.freeMode.update(gameDelta, this.keys, { p1: this.params.p1AI, p2: this.params.p2AI }, realDelta)
       if (this.orbiter.isActive) this.orbiter.update(realDelta) // 環繞鏡頭（H）：繞著鏡頭跟隨的人
-      this.freeMode.applyInterpolation(this.params.paused)
+      this.freeMode.applyInterpolation(this.isGamePaused)
       this.hitEffect.update(gameDelta)
       this.footMarker.update() // 推擠框跟著人物走，腳底橢圓也跟著
       this.hud.updateCoords(fighters) // 除錯顯示的座標（含 z）
     } else if (fighters.length && this.walkBack) {
-      // 打贏後走回開場位置：格鬥邏輯不推進（主選單 / 暫停時停住）
-      if (!this.isMenuOpen && !this.params.paused) this._updateWalkBack(realDelta)
+      // 打贏後飛回開場位置：格鬥邏輯不推進（主選單 / 暫停時停住）
+      if (!this.isMenuOpen && !this.isGamePaused) this._updateWalkBack(realDelta)
       this.hud.updateCoords(fighters, (pos, target) => this._toSceneCoords(pos, target))
       this.footMarker.update()
     } else if (fighters.length) {
@@ -2642,6 +2743,8 @@ class FighterViewer {
         // 絕招演出開始後剩下的時間不再補幀
         while (this.accumulator >= step && !this._isFrozen()) {
           this.accumulator -= step
+          // 還沒開打：Ready → Fight 期間留下的預約（出招、衝刺取消）全部丟掉，開打的第一幀不會突然出招
+          if (!this.round.isFighting) Object.keys(this.combat.input).forEach(slot => { this.combat.input[slot] = this.combat.newInputState() })
           this.combat.step({ p1: this._getRawInput('p1'), p2: this._getRawInput('p2') })
           fighters.forEach(f => f.captureFrame())
         }
@@ -2649,7 +2752,7 @@ class FighterViewer {
       }
 
       // 畫面補間：在上一幀與這一幀之間內插（凍結 / 暫停時直接顯示這一幀）
-      const alpha = this._isFrozen() || this.params.paused || this.round.isMenuOpen ? 1 : this.accumulator / step
+      const alpha = this._isFrozen() || this.isGamePaused || this.round.isMenuOpen ? 1 : this.accumulator / step
       fighters.forEach(f => f.applyInterpolation(alpha))
       this._updateShake(gameDelta)
       this.hitEffect.update(gameDelta)
@@ -2665,14 +2768,14 @@ class FighterViewer {
   }
 
   /**
-   * 第一人稱的畫面四周染色：鏡頭跟隨的人衝刺取消發光 → 綠（rush.glowColor）、受擊紅光 → 紅（FLASH_COLOR）
+   * 第一人稱的畫面四周染色：鏡頭跟隨的人衝刺取消發光 → 綠（rush.aura.color）、受擊紅光 → 紅（FLASH_COLOR）
    * 強度跟人物身上的顏色一樣（Fighter.effectLevels），不是第一人稱時全部清掉
    */
   _updateScreenTint() {
     const fm = this.freeMode
     const fighter = fm.isActive && fm.isFirstPerson ? this[fm.followSlot] : null
     const levels = fighter ? fighter.effectLevels : { glow: 0, flash: 0 }
-    const colors = { glow: fighter?.rush.glowColor, flash: FLASH_COLOR }
+    const colors = { glow: fighter?.rush.aura.color, flash: FLASH_COLOR }
     Object.entries(this.tintEls).forEach(([key, el]) => {
       if (!el) return
       const opacity = String(Math.round(levels[key] * 1000) / 1000) // 跟 style.opacity 讀回來的格式一樣，沒變就不寫
@@ -2681,9 +2784,14 @@ class FighterViewer {
     })
   }
 
-  /** 遊戲時間（秒）：暫停、主選單開著 = 0，否則真實時間 × 遊戲速度 × 打中放慢 */
+  /** 遊戲停住中：暫停（主鍵盤 0），或一開始載入完、還在等按任意鍵開始（_waitStart） */
+  get isGamePaused() {
+    return this.params.paused || this.isWaitingStart
+  }
+
+  /** 遊戲時間（秒）：暫停、等按任意鍵開始、主選單開著 = 0，否則真實時間 × 遊戲速度 × 打中放慢 */
   _getGameDelta(realDelta) {
-    return this.params.paused || this.isMenuOpen ? 0 : realDelta * this.params.timeScale * this._getSlowRate()
+    return this.isGamePaused || this.isMenuOpen ? 0 : realDelta * this.params.timeScale * this._getSlowRate()
   }
 
   /** 打中放慢的速度倍率：time 秒內 = rate，之後 fade 秒內恢復到 1 */
@@ -2696,7 +2804,7 @@ class FighterViewer {
 
   /** 打中放慢的計時（真實時間，暫停、主選單開著時不動） */
   _updateSlowMo(realDelta) {
-    if (this.slowTime == null || this.params.paused || this.isMenuOpen) return
+    if (this.slowTime == null || this.isGamePaused || this.isMenuOpen) return
     this.slowTime += realDelta
     const { time, fade } = this.slowCfg ?? this.slowMo
     if (this.slowTime >= time + fade) this.slowTime = null
@@ -2714,6 +2822,7 @@ class FighterViewer {
     this.hud.updateGameSpeed(this.params.timeScale, this.params.paused)
     // 人物已經擺好這個畫面的姿勢，火花從骨頭位置噴出
     ;[this.p1, this.p2].forEach(f => f?.updateAura(gameDelta))
+    this._updateDarkPulse(gameDelta)
     this._updateDarkFogCenter()
     this._updateFighterFog()
     this._updateProps(gameDelta)

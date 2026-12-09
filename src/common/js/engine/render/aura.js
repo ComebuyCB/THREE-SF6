@@ -64,10 +64,16 @@ export class Aura {
 
   // public
 
-  /** 啟動的瞬間：光環擴散、一陣火花、點光源閃一下；sparkLife = 這陣火花的壽命倍率 */
-  burst({ sparkLife = 1 } = {}) {
+  /**
+   * 啟動的瞬間：光環擴散、一陣火花、點光源閃一下
+   * sparkLife = 這陣火花的壽命倍率；flareRate = 閃光亮度倍率；flashRate = 閃光時間倍率；ringRate = 光環大小倍率
+   */
+  burst({ sparkLife = 1, flareRate = 1, flashRate = 1, ringRate = 1 } = {}) {
     this.ringTime = 0
+    this.ringRate = ringRate
     this.flashTime = 0
+    this.burstFlare = flareRate
+    this.burstFlash = flashRate
     this._emit(this.sparks.burst, 1.6, sparkLife)
   }
 
@@ -283,14 +289,15 @@ gl_FragColor = vec4(uColor * rim * flow * uLevel, 1.0);`)
     const k = 1 - (1 - t) ** 3 // 先快後慢
     const center = this.bones[0]?.getWorldPosition(this._v1) ?? this.model.position
     this.ring.position.set(center.x, this.model.position.y + 0.03, center.z)
-    this.ring.scale.setScalar(THREE.MathUtils.lerp(from, to, k))
+    this.ring.scale.setScalar(THREE.MathUtils.lerp(from, to, k) * (this.ringRate ?? 1))
     this.ringMaterial.opacity = Math.min(1, (1 - t) * 1.6) // 前半段全亮，後半段淡出
   }
 
   _updateLight(delta) {
     const { intensity, flash } = this.flare
     this.flashTime += delta
-    const f = this.flashTime < flash ? 1 - this.flashTime / flash : 0
+    const time = flash * (this.burstFlash ?? 1)
+    const f = this.flashTime < time ? (1 - this.flashTime / time) * (this.burstFlare ?? 1) : 0
     this.light.intensity = intensity * Math.max(f * 1.5, this.level * 0.5)
     if (this.light.intensity > 0 && this.bones[0]) this.bones[0].getWorldPosition(this.light.position).y += 0.2
   }

@@ -55,6 +55,36 @@ export function trimClip(source, startFrames, endFrames, fps = 60) {
 }
 
 /**
+ * 補幀：開頭停在第一個姿勢 startFrames 幀、結尾停在最後一個姿勢 endFrames 幀（動畫本身不變，只是前後多撐幾幀）
+ * 用途：動作太短、或接在別的動作後面淡入（例如站立 → 出拳）時多留幾幀；要在 makeInPlace 之前做
+ */
+export function padClip(source, startFrames = 0, endFrames = 0, fps = 60) {
+  const pre = startFrames / fps
+  const post = endFrames / fps
+  if (pre <= 0 && post <= 0) return source
+  const tracks = source.tracks.map(track => {
+    const size = track.getValueSize()
+    const n = track.times.length
+    const count = n + (pre > 0 ? 1 : 0) + (post > 0 ? 1 : 0)
+    const times = new Float32Array(count)
+    const values = new Float32Array(count * size)
+    let o = 0
+    if (pre > 0) {
+      values.set(track.values.subarray(0, size), 0) // 第 0 秒 = 第一個姿勢
+      o = 1
+    }
+    track.times.forEach((t, i) => { times[o + i] = t + pre })
+    values.set(track.values, o * size)
+    if (post > 0) {
+      times[count - 1] = source.duration + pre + post
+      values.set(track.values.subarray((n - 1) * size, n * size), (count - 1) * size) // 最後一個姿勢
+    }
+    return new track.constructor(track.name, times, values)
+  })
+  return new THREE.AnimationClip(source.name, source.duration + pre + post, tracks)
+}
+
+/**
  * 動作開頭 toFrames 幀改成 rate 倍速：key 的時間在這段內除以 rate，之後的整段往前平移
  * 要在 makeInPlace 之前做，root motion 才會跟著新的時間
  */

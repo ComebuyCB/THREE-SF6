@@ -50,6 +50,18 @@ const COLOR = {
   pushbox: 0xffcc33,
 }
 
+/** 兩個攻擊判定形狀（{ sphere } / { obb }）有沒有碰到：碰到回傳接觸點（新的 Vector3），沒碰到 = null */
+function touchHitShapes(a, b) {
+  if (a.sphere && b.sphere) {
+    if (!a.sphere.intersectsSphere(b.sphere)) return null
+    return a.sphere.center.clone().lerp(b.sphere.center, 0.5)
+  }
+  if (a.obb && b.obb) return a.obb.intersectsOBB(b.obb) ? a.obb.center.clone().lerp(b.obb.center, 0.5) : null
+  const { sphere } = a.sphere ? a : b
+  const { obb } = a.obb ? a : b
+  return obb.intersectsSphere(sphere) ? obb.clampPoint(sphere.center, new THREE.Vector3()) : null
+}
+
 /** hits 的一段 → [開始, 結束]（幀數表編號，含結束幀）：數字 = 從該幀起 hitFrames 幀，陣列 = 直接指定 */
 function hitRange(hit, hitFrames = 1) {
   return Array.isArray(hit) ? hit : [hit, hit + hitFrames - 1]
@@ -143,9 +155,9 @@ export class Fighter {
       // 空中也可以（停在當下高度往前衝，之後落下）；消耗 DG 由 Combat 處理（startedRush）
       rush: {
         moves: ['light', 'medium', 'heavy', 'TC_HH', 'TC_HHH'], // 哪些招式打中 / 被防禦後可以取消
-        glowTime: 0.5, // 發光秒數
-        glowColor: 0x66ffcc,
-        glowStrength: 0.6, // 發光強度（0~1）
+        // 發動時的氣場（同動力衝擊的外殼光暈 + 光環爆發，engine/render/aura.js）：全亮 hold 幀，再用 fade 幀淡掉（遊戲幀，停頓期間也算）
+        // ringRate = 腳下光環大小倍率（動力衝擊 = 1）
+        aura: { color: 0x66ffcc, hold: 3, fade: 15, ringRate: 0.5 },
         freezeFrames: 10, // 按下時雙方先停頓幾幀（頓幀），之後才開始衝刺
         animStartFrame: 5, // 停頓的第幾幀開始播衝刺動畫（人還不會移動，對手仍停住）
         lockFrames: 5, // 衝刺開始後前幾幀不能出招
@@ -509,7 +521,7 @@ export class Fighter {
     this._updateMoveGlow()
     this._updateMoveAura()
     this._updateFlash()
-    this._updateGlow()
+    this.tickGlow()
   }
 
   /** 出招；停在第 0 幀，下一次 update 才開始算（絕招演出時先呼叫這個再凍結畫面） */
@@ -528,9 +540,21 @@ export class Fighter {
     this._setState('block', true)
   }
 
-  /** 霸體中：招式的 armor 幀數內、還沒擋滿次數（非絕招的攻擊打不斷，見 Combat._checkHits） */
+  /**
+   * 霸體中（非絕招的攻擊打不斷，見 Combat._checkHits）：
+   * - 招式的 armor 幀數內、還沒擋滿次數
+   * - 絕招：只有第一段攻擊判定的那幾幀有霸體（有抓技 = 抓取判定的那幾幀）、不限次數，前搖沒有；repeatOnHit 第二次起不算
+   *   第一下碰到一般拳腳時不會被打斷（相殺也不算，見 Combat._checkClash）；無敵（invincible）期間本來就打不到
+   */
   get hasArmor() {
-    const armor = this.getCurrentMove()?.armor
+    const move = this.getCurrentMove()
+    if (!move) return false
+    if (move.isSuper) {
+      const [from, to] = move.grab ? [move.grab.from, move.grab.to]
+        : move.hits ? hitRange(move.hits[0], move.hitFrames) : [move.startup + 1, move.startup + 1]
+      return (this.passCount ?? 1) === 1 && this.moveFrame >= from && this.moveFrame <= to
+    }
+    const armor = move.armor
     return !!armor && this.moveFrame <= armor.to && this.armorHits < armor.hits
   }
 
@@ -557,7 +581,7 @@ export class Fighter {
     if (this.isInvincible) return 'invincible' // 絕招開頭的無敵幀
     const grab = this.moves[this.currentMove]?.grab
     if (grab && this.moveFrame >= grab.from && this.moveFrame <= grab.to) return 'grab' // 抓技判定（同 Combat._checkGrabs 的幀數範圍）
-    if (this.hasArmor) return 'armor'
+    if (this.hasArmor && this._getAttackPhase() === 'startup') return 'armor' // 絕招第一段攻擊判定期間也有霸體，幀數表照樣畫成攻擊判定
 
     const phase = this._getAttackPhase()
     if (phase !== 'active') return phase
@@ -700,6 +724,30 @@ export class Fighter {
     return this.hitParts
       .filter(hit => activeBones.includes(hit.name))
       .some(hit => hurts.some(hurt => this._touchesHitSphere(hurt.box, hit.sphere)))
+  }
+
+  /**
+   * 相殺：雙方的攻擊判定（紅色判定球 / hitLimb 長方體）互相碰到 → 回傳碰到的點（兩個判定中間），沒碰到 = null
+   * hitScaleY 的橢圓球當正圓球算
+   */
+  getHitClashPoint(other) {
+    if (!this.isHitActive() || !other.isHitActive()) return null
+    const mine = this._getHitShapes()
+    const theirs = other._getHitShapes()
+    for (const a of mine) {
+      for (const b of theirs) {
+        const point = touchHitShapes(a, b)
+        if (point) return point
+      }
+    }
+    return null
+  }
+
+  /** 目前有效的攻擊判定形狀：[{ sphere }] 或 hitLimb 的 [{ obb }] */
+  _getHitShapes() {
+    if (this.getCurrentMove()?.hitLimb) return this._getLimbHits().map(({ obb }) => ({ obb }))
+    const activeBones = this._getActiveHitBones()
+    return this.hitParts.filter(hit => activeBones.includes(hit.name)).map(({ sphere }) => ({ sphere }))
   }
 
   /**
@@ -966,7 +1014,7 @@ export class Fighter {
     if (key && key !== this.auraBurstMove) {
       if (aura.color != null) a.setColor(aura.color)
       a.setLevel(0) // 上一招的外殼（例如動力衝擊）馬上收掉
-      a.burst({ sparkLife: aura.sparkLife })
+      a.burst({ sparkLife: aura.sparkLife, flareRate: aura.flareRate, flashRate: aura.flashRate })
     }
     this.auraBurstMove = key
     a.update(delta)
@@ -1083,8 +1131,15 @@ export class Fighter {
       if (clip) this.actions[key] = this.mixer.clipAction(clip)
     })
 
-    Object.entries(this.moves).forEach(([key, { startup, recovery, hits, hitFrames }]) => {
+    Object.entries(this.moves).forEach(([key, move]) => {
+      const { startup, hits, hitFrames } = move
       const length = this.getClipLength(key)
+      // active（持續）：收招 = 總幀數（動畫長度，有 length 時取較短的）− 前搖 − 持續，裁切 / 補幀改了動畫長度時收招跟著變
+      if (!hits && move.active != null && length) {
+        move.recovery = Math.min(length, move.length ?? Infinity) - startup - move.active
+        if (move.recovery < 0) console.warn(`[${this.name}] ${key} 動畫只有 ${length} 幀，不夠前搖 ${startup} + 持續 ${move.active}`)
+      }
+      const { recovery } = move
       if (hits) {
         const end = hitRange(hits[hits.length - 1], hitFrames)[1]
         if (length && end > length) console.warn(`[${this.name}] ${key} 動畫只有 ${length} 幀，最後一段攻擊到第 ${end} 幀`)
@@ -1153,7 +1208,10 @@ export class Fighter {
 
     // 所有招式用到的攻擊骨頭都建一顆判定球
     const names = new Set(this.hitBones)
-    Object.values(this.moves).forEach(move => move.hitBones?.forEach(name => names.add(name)))
+    Object.values(this.moves).forEach(move => {
+      move.hitBones?.forEach(name => names.add(name))
+      Object.values(move.hitBonesBy ?? {}).forEach(list => list?.forEach(name => names.add(name)))
+    })
 
     const sphereGeo = new THREE.SphereGeometry(this.hitRadius, 12, 8)
     const sphereMat = new THREE.MeshBasicMaterial({ color: COLOR.hitbox, wireframe: true })
@@ -1237,19 +1295,22 @@ export class Fighter {
    * 目前這一段的攻擊判定球半徑：招式的 hitRadii（每段個別，陣列或 { 段: 半徑, last: 半徑 }）→ hitRadius → 人物的 hitRadius
    */
   _getHitRadius(move) {
-    const own = move?.hitRadii
-    if (own) {
-      const { index, count } = this._getHitWindow()
-      const radius = own[index] ?? (index === count - 1 ? own.last : undefined)
-      if (radius >= 0) return radius
-    }
+    const radius = this._getPerHit(move?.hitRadii)
+    if (radius >= 0) return radius
     return move?.hitRadius ?? this.hitRadius
   }
 
-  /** 目前招式的攻擊判定骨頭；noRearHand 的招式拿掉往前方向後面那隻手 */
+  /** 每段個別的設定（hitRadii、hitBonesBy）：陣列或 { 段: 值, last: 值 }，這一段沒寫 = undefined */
+  _getPerHit(own) {
+    if (!own) return undefined
+    const { index, count } = this._getHitWindow()
+    return own[index] ?? (index === count - 1 ? own.last : undefined)
+  }
+
+  /** 目前招式的攻擊判定骨頭（這一段有 hitBonesBy 照它，否則 hitBones）；noRearHand 的招式拿掉往前方向後面那隻手 */
   _getActiveHitBones() {
     const move = this.moves[this.currentMove]
-    const bones = move?.hitBones || this.hitBones
+    const bones = this._getPerHit(move?.hitBonesBy) || move?.hitBones || this.hitBones
     if (!move?.noRearHand) return bones
     const left = this._getBone('LeftHand')
     const right = this._getBone('RightHand')
@@ -1630,11 +1691,14 @@ export class Fighter {
     this.currentAction.time = Math.min(this.stateFrame, this.grabFrame - 1) / FPS
   }
 
-  /** 招式的固定前進：第 from ~ to 幀每幀往面向方向前進 distance / 幀數；同一幀只走一次 */
+  /**
+   * 招式的固定前進：第 from ~ to 幀每幀往面向方向前進 distance / 幀數；同一幀只走一次
+   * toOpponent + peak：上升段（移動的第 1 ~ peak 幀）先往前走 riseDistance，到最高點時才量對手在哪，下墜段走到對手面前
+   */
   _applyAdvance() {
     const move = this.getCurrentMove()
     if (!move?.advance || this.advanceFrame === this.stateFrame) return
-    const { from, to, distance, height, afterFreeze } = move.advance
+    const { from, to, distance, height, afterFreeze, toOpponent, peak, riseDistance = 0 } = move.advance
     const frame = this.moveFrame
     let start = from
     if (afterFreeze) {
@@ -1645,21 +1709,47 @@ export class Fighter {
     }
     if (frame < start || frame > to) return
     this.advanceFrame = this.stateFrame
-    // toOpponent：第一次移動時量到對手的水平距離（自由模式是平面距離），扣掉要停下的間距
-    if (move.advance.toOpponent && this.advanceDistance == null) {
-      const opp = this.opponent
-      const gap = move.lock?.distance ?? this.pushHalfWidth + (opp?.pushHalfWidth ?? 0)
-      const d = opp ? Math.hypot(opp.model.position.x - this.model.position.x, opp.model.position.z - this.model.position.z) : 0
-      this.advanceDistance = Math.max(0, d - gap)
+    const count = to - start + 1 // 總共移動幾幀
+    const n = frame - start + 1 // 這是移動的第幾幀（1 起算）
+    const top = peak ? Math.min(peak, count - 1) : 0 // 最高點在移動的第幾幀（0 = 沒有分段）
+
+    if (toOpponent && top) {
+      if (n <= top) {
+        // 上升段：往前走 riseDistance（不超過到對手面前的距離）
+        this.advanceRise ??= Math.min(riseDistance, this._getAdvanceGap(move))
+        this.x += this.facingSign * (this.advanceRise / top)
+      } else {
+        // 下墜段：在最高點（下墜的第 1 幀）量對手現在的位置，剩下的幀走到對手面前
+        this.advanceDistance ??= this._getAdvanceGap(move)
+        this.x += this.facingSign * (this.advanceDistance / (count - top))
+      }
+    } else {
+      // toOpponent：第一次移動時量到對手的距離
+      if (toOpponent) this.advanceDistance ??= this._getAdvanceGap(move)
+      const total = toOpponent ? this.advanceDistance : distance
+      this.x += this.facingSign * (total / count)
     }
-    const total = move.advance.toOpponent ? this.advanceDistance : distance
-    this.x += this.facingSign * (total / (to - start + 1))
     if (height) {
-      // 拋物線：第 start 幀起跳、第 to 幀落地（y = 0）
-      const t = (frame - start + 1) / (to - start + 1)
-      this.y = 4 * height * t * (1 - t)
+      if (top) {
+        // 不對稱拋物線：第 top 幀到最高點，之後落到第 to 幀剛好著地
+        const u = n <= top ? n / top : (n - top) / (count - top)
+        this.y = n <= top ? height * (1 - (1 - u) ** 2) : height * (1 - u ** 2)
+      } else {
+        // 拋物線：第 start 幀起跳、第 to 幀落地（y = 0）
+        const t = n / count
+        this.y = 4 * height * t * (1 - t)
+      }
       this.isHopping = this.y > 0
     }
+  }
+
+  /** advance.toOpponent：現在到對手面前還要走多遠（水平距離扣掉要停下的間距：lock.distance，沒有就推擠框貼齊） */
+  _getAdvanceGap(move) {
+    const opp = this.opponent
+    if (!opp) return 0
+    const gap = move.lock?.distance ?? this.pushHalfWidth + opp.pushHalfWidth
+    const d = Math.hypot(opp.model.position.x - this.model.position.x, opp.model.position.z - this.model.position.z)
+    return Math.max(0, d - gap)
   }
 
   /** 切換狀態並播放對應動作 */
@@ -1707,7 +1797,8 @@ export class Fighter {
       this.hitWindow = -1
       this.advanceFrame = -1
       this.advanceStart = null // advance.afterFreeze 實際開始移動的幀
-      this.advanceDistance = null // advance.toOpponent：開始移動時量到的距離
+      this.advanceDistance = null // advance.toOpponent：開始移動時（有 peak = 最高點時）量到的距離
+      this.advanceRise = null // advance.peak：上升段往前走的距離
       this.passCount = 1 // repeatOnHit：第幾次（再出一次時由 _checkPassFlow 加 1）
       this.stateLength = this._getMoveLength()
       actionKey = this.currentMove
@@ -2086,6 +2177,7 @@ export class Fighter {
     this.glowFrame = 0
     this._applyFlash(0)
     this._applyGlow(0)
+    this.aura?.setLevel(0)
 
     this.mixer.stopAllAction()
     this.currentAction = null // 不從舊動作淡出，直接切到站立
@@ -2277,10 +2369,20 @@ export class Fighter {
     this.keepRushAnim = true
   }
 
-  /** 開始發光（按下衝刺取消的瞬間，頓幀期間也維持發光） */
+  /** 衝刺取消發動的瞬間：氣場爆發（光環、火花、閃光）+ 外殼光暈全亮，之後由 tickGlow 每幀淡掉（停頓期間 Combat 也會推進） */
   startGlow() {
-    this.glowFrame = Math.round(this.rush.glowTime * FPS)
-    this._applyGlow(this.rush.glowStrength)
+    const { color, hold, fade, ringRate } = this.rush.aura
+    this.glowFrame = hold + fade
+    if (!this.aura) return
+    this.aura.setColor(color)
+    this.aura.setThickness()
+    this.aura.burst({ ringRate })
+    this.aura.setLevel(1)
+  }
+
+  /** 衝刺取消氣場的強度 0 ~ 1：前 hold 幀全亮，之後 fade 幀線性淡出 */
+  get rushAuraLevel() {
+    return this.glowFrame > 0 ? Math.min(1, this.glowFrame / Math.max(1, this.rush.aura.fade)) : 0
   }
 
   /**
@@ -2297,38 +2399,34 @@ export class Fighter {
     while (this.effectTime >= STEP) {
       this.effectTime -= STEP
       this._updateFlash()
-      this._updateGlow()
+      this.tickGlow()
     }
   }
 
   /**
    * 目前的特效強度 0 ~ 1（例如第一人稱的畫面四周染色）：glow = 衝刺取消的發光、flash = 受擊紅光
-   * 跟人物身上的顏色同步淡出；顏色見 rush.glowColor、FLASH_COLOR
+   * 跟人物身上的顏色同步淡出；顏色見 rush.aura.color、FLASH_COLOR
    */
   get effectLevels() {
-    const total = Math.round(this.rush.glowTime * FPS)
-    const fade = Math.max(1, total / 3)
     return {
-      glow: this.glowFrame > 0 ? Math.min(1, this.glowFrame / fade) : 0,
+      glow: this.rushAuraLevel,
       flash: this.flashFrame > 0 && this.flashFrames > 0 ? this.flashFrame / this.flashFrames : 0,
     }
   }
 
-  /** 衝刺取消的發光：疊加自發光，最後 1/3 的時間淡出 */
-  _updateGlow() {
+  /** 衝刺取消的氣場推進 1 幀（招式自己的氣場亮著時交給 _updateMoveAura 取較亮的） */
+  tickGlow() {
     if (this.glowFrame <= 0) return
     this.glowFrame--
-    const total = Math.round(this.rush.glowTime * FPS)
-    const fade = Math.max(1, total / 3)
-    this._applyGlow(Math.min(1, this.glowFrame / fade) * this.rush.glowStrength)
+    if (!this.isMoveAura) this.aura?.setLevel(this.rushAuraLevel)
   }
 
-  /** 招式的全身發光（move.glow）：亮到第 to 幀，再用 fade 幀淡出；招式結束、被打斷就熄掉（衝刺取消的發光優先） */
+  /** 招式的全身發光（move.glow）：亮到第 to 幀，再用 fade 幀淡出；招式結束、被打斷就熄掉 */
   _updateMoveGlow() {
     const glow = this.getCurrentMove()?.glow
     const k = glow ? Math.min(1, Math.max(0, 1 - (this.moveFrame - glow.to) / Math.max(1, glow.fade ?? 0))) : 0
     const isOn = k > 0
-    if (this.glowFrame <= 0 && (isOn || this.isMoveGlowing)) this._applyGlow(isOn ? k * glow.strength : 0, glow?.color)
+    if (isOn || this.isMoveGlowing) this._applyGlow(isOn ? k * glow.strength : 0, glow?.color)
     this.isMoveGlowing = isOn
   }
 
@@ -2356,12 +2454,12 @@ export class Fighter {
       this.aura.setThickness(aura.thickness)
       this.aura.burst()
     }
-    this.aura.setLevel(k)
+    this.aura.setLevel(Math.max(k, this.rushAuraLevel)) // 衝刺取消的氣場還在淡出時不要被蓋掉
     this.isMoveAura = isOn
     this.auraMoveKey = key
   }
 
-  _applyGlow(k, color = this.rush.glowColor) {
+  _applyGlow(k, color = 0xffffff) {
     const glow = new THREE.Color(color)
     this.materials.forEach(({ material, emissive }) => {
       if (!emissive) return
@@ -2379,13 +2477,13 @@ export class Fighter {
     this._applyFlash(this.flashFrame / this.flashFrames)
   }
 
-  /** amount 0~1：貼圖偏紅 + 淡淡的紅色自發光（衝刺取消發光中就不蓋過它） */
+  /** amount 0~1：貼圖偏紅 + 淡淡的紅色自發光 */
   _applyFlash(amount) {
     const k = amount * this.flashStrength
     const red = new THREE.Color(FLASH_COLOR)
     this.materials.forEach(({ material, color, emissive }) => {
       material.color.setRGB(color.r, color.g * (1 - k), color.b * (1 - k))
-      if (emissive && this.glowFrame <= 0) material.emissive.copy(emissive).lerp(red, amount * this.flashGlow)
+      if (emissive) material.emissive.copy(emissive).lerp(red, amount * this.flashGlow)
     })
   }
 }

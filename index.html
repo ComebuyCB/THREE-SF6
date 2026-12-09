@@ -138,10 +138,12 @@
     <dl class="_col is_p1">
       <dt>P1 連段傷害</dt><dd class="js-combo-damage">0</dd>
       <dt>下一擊補正</dt><dd class="js-combo-scale">100%</dd>
+      <dt>傷害</dt><dd class="js-combo-last">0 (0)</dd>
     </dl>
     <dl class="_col is_p2">
       <dt>P2 連段傷害</dt><dd class="js-combo-damage">0</dd>
       <dt>下一擊補正</dt><dd class="js-combo-scale">100%</dd>
+      <dt>傷害</dt><dd class="js-combo-last">0 (0)</dd>
     </dl>
   </section>
 
@@ -203,24 +205,17 @@
     <p class="index_menu-hint">A / D 換頁、W / S 捲動、F 或 Esc 返回</p>
   </section>
 
-  <!-- 互動提示：自由模式靠近可以坐下的物件時，顯示在物件上方（sitSpot.js 寫入 --x / --y 與文字） -->
-  <p id="interactPrompt" class="index_prompt" role="status" hidden><kbd class="_key">F</kbd><span class="_text js-prompt-text">坐下</span></p>
-
-  <!--
-    畫面下方中間：操作說明 (?)、除錯 (bug) 兩個小視窗（popup.js，一次只開一個）；不受「顯示幀數表」影響
-    data-mode="fight" / "free"：只在格鬥 / 自由模式顯示的內容，自由模式時 #helpDock 加 is_free（main.js _setHelpMode）
-  -->
-  <div id="helpDock" class="index_dock">
-    <aside id="help" class="index_help" aria-label="操作說明">
-      <button class="index_help-toggle js-popup-toggle" type="button" aria-expanded="false" aria-controls="helpPanel" aria-label="操作說明">?</button>
-      <section id="helpPanel" class="index_help-panel js-popup-panel" aria-labelledby="helpTitle" hidden>
-        <header class="index_help-head">
-          <h2 id="helpTitle" class="_title">操作說明<small class="_mode" data-mode="fight">格鬥模式</small><small class="_mode" data-mode="free">自由模式</small></h2>
-          <button class="index_help-close js-popup-close" type="button" aria-label="關閉操作說明">×</button>
-        </header>
-
+  <!-- 操作說明（主選單 → 操作說明）：視窗沿用招式表的樣式；data-mode="fight" / "free" 只在格鬥 / 自由模式顯示（body.is_freeMode，main.js _setHelpMode） -->
+  <section id="helpMenu" class="index_cards index_moves" role="dialog" aria-modal="true" aria-labelledby="helpTitle" hidden>
+    <div class="index_moves-panel">
+      <header class="index_moves-head">
+        <h2 id="helpTitle" class="_title">操作說明</h2>
+        <p class="_name"><span data-mode="fight">格鬥模式</span><span data-mode="free">自由模式</span></p>
+        <button class="_close js-help-close" type="button" aria-label="返回主選單">返回</button>
+      </header>
+      <div class="index_moves-body js-help-body">
         <!-- P1 按鍵示意：data-key = e.code，按下時亮起（main.js _updateKeycaps） -->
-        <div class="index_keys">
+        <div class="index_keys index_guide-keys">
           <div class="index_keys-board">
             <div class="index_keys-move">
               <kbd class="index_key is_w" data-key="KeyW"><b>W</b><small data-mode="fight">跳</small><small data-mode="free">前</small></kbd>
@@ -240,9 +235,9 @@
           </div>
         </div>
 
-        <section class="index_help-group" aria-labelledby="helpFight" data-mode="fight">
-          <h3 id="helpFight" class="_title">格鬥操作</h3>
-          <dl class="index_help-list">
+        <section class="index_moves-section index_guide-group" aria-labelledby="helpFight" data-mode="fight">
+          <h3 id="helpFight" class="_title">格鬥操作<small>FIGHT</small></h3>
+          <dl class="index_guide-list">
             <dt>移動</dt><dd>A / D 左右走；W 或空白鍵跳</dd>
             <dt>防禦</dt><dd>往後走；後走 + S 原地防禦</dd>
             <dt>衝刺</dt><dd>AA / DD（空中也可以；中間按到 S 不算）</dd>
@@ -254,9 +249,9 @@
           </dl>
         </section>
 
-        <section class="index_help-group" aria-labelledby="helpFree" data-mode="free">
-          <h3 id="helpFree" class="_title">自由模式操作</h3>
-          <dl class="index_help-list">
+        <section class="index_moves-section index_guide-group" aria-labelledby="helpFree" data-mode="free">
+          <h3 id="helpFree" class="_title">自由模式操作<small>FREE</small></h3>
+          <dl class="index_guide-list">
             <dt>移動</dt><dd>WASD 跑（方向以鏡頭為準）；空白鍵跳</dd>
             <dt>快跑</dt><dd>按著左 Shift</dd>
             <dt>攻擊</dt><dd>滑鼠左鍵輕攻擊、右鍵重攻擊、左右鍵一起按中攻擊（數字鍵盤 7 / 8 / 9 照常可以用）</dd>
@@ -274,9 +269,19 @@
             <dt>F</dt><dd>靠近營火時坐下、靠近櫃子時躲進去（AI 看不到）；再按一次起身 / 出來</dd>
           </dl>
         </section>
-      </section>
-    </aside>
+      </div>
+    </div>
+    <p class="index_menu-hint">W / S 捲動、F 或 Esc 返回</p>
+  </section>
 
+  <!-- 互動提示：自由模式靠近可以坐下的物件時，顯示在物件上方（sitSpot.js 寫入 --x / --y 與文字） -->
+  <p id="interactPrompt" class="index_prompt" role="status" hidden><kbd class="_key">F</kbd><span class="_text js-prompt-text">坐下</span></p>
+
+  <!--
+    畫面下方中間：除錯 (bug) 小視窗（popup.js）；不受「顯示幀數表」影響（操作說明搬到主選單）
+    data-mode="fight" / "free"：只在格鬥 / 自由模式顯示的內容，自由模式時 body 加 is_freeMode（main.js _setHelpMode）
+  -->
+  <div id="helpDock" class="index_dock">
     <!-- 除錯：之後不需要時，整個 aside（含 (bug) 按鈕）刪掉即可 -->
     <aside id="debugHelp" class="index_help" aria-label="除錯操作">
       <button class="index_help-toggle js-popup-toggle" type="button" aria-expanded="false" aria-controls="debugPanel" aria-label="除錯操作">
@@ -287,23 +292,41 @@
           <h2 id="debugTitle" class="_title">除錯操作<small class="_mode" data-mode="fight">格鬥模式</small><small class="_mode" data-mode="free">自由模式</small></h2>
           <button class="index_help-close js-popup-close" type="button" aria-label="關閉除錯操作">×</button>
         </header>
-        <dl class="index_help-list">
-          <dt>P2 出招</dt><dd>按著數字鍵盤 + 再按招式鍵</dd>
-          <dt>3（主鍵盤）</dt><dd><span data-mode="fight">取消出拳 / 招式，雙方回到站立</span><span data-mode="free">取消出拳 / 招式（位置、面向保留）</span>；HP / DG / SG / 虛血回到初始值</dd>
-          <dt>V</dt><dd><span data-mode="fight">切換到自由模式</span><span data-mode="free">回到格鬥模式</span></dd>
-          <dt>0（主鍵盤）</dt><dd>暫停</dd>
-          <dt>- / =</dt><dd>遊戲速度</dd>
-          <dt>1 / 2（主鍵盤）</dt><dd>P1 / P2 AI 開關（AI 操作中，名字旁紅點閃爍）</dd>
-          <dt>4 ~ 9（主鍵盤）</dt><dd>直接出絕招（SG 照樣消耗）：4 閃身步、5 浪子踢球、6 風擺柳碎布、7 狗熊哆嗦毛、8 搖頭晃腦、9 猴子繞花線</dd>
-          <dt>I</dt><dd>收合按鍵紀錄</dd>
-          <dt>P</dt><dd>收合幀數表 + 連段傷害</dd>
-          <dt>\</dt><dd>控制台所有設定回到預設值</dd>
-          <dt>O</dt><dd>除錯顯示（座標、判定框、邊界牆）</dd>
-          <dt>X</dt><dd>被擋住時透視角色</dd>
-          <dt>B</dt><dd>鏡頭避開物體</dd>
-          <dt>H</dt><dd>環繞鏡頭</dd>
-          <dt>滑鼠</dt><dd><span data-mode="fight">左鍵轉動、滾輪縮放鏡頭</span><span data-mode="free">移動轉鏡頭、左 / 右鍵輕 / 重攻擊、左右一起按中攻擊、中鍵鎖定對手、滾輪縮放</span></dd>
-        </dl>
+        <section class="index_help-group" aria-labelledby="debugChar">
+          <h3 id="debugChar" class="_title">人物操作</h3>
+          <dl class="index_help-list">
+            <dt>P2 出招</dt><dd>按著數字鍵盤 + 再按招式鍵</dd>
+            <dt>1 / 2（主鍵盤）</dt><dd>P1 / P2 AI 開關（AI 操作中，名字旁紅點閃爍）</dd>
+            <dt>3（主鍵盤）</dt><dd><span data-mode="fight">取消出拳 / 招式，雙方回到站立</span><span data-mode="free">取消出拳 / 招式（位置、面向保留）</span>；HP / DG / SG / 虛血回到初始值</dd>
+            <dt>4 ~ 9（主鍵盤）</dt><dd>直接出絕招（SG 照樣消耗）：4 閃身步、5 浪子踢球、6 風擺柳碎布、7 猴子繞花線、8 狗熊哆嗦毛、9 搖頭晃腦</dd>
+          </dl>
+        </section>
+        <section class="index_help-group" aria-labelledby="debugSpeed">
+          <h3 id="debugSpeed" class="_title">遊戲速度</h3>
+          <dl class="index_help-list">
+            <dt>0（主鍵盤）</dt><dd>暫停</dd>
+            <dt>- / =</dt><dd>遊戲速度減 / 加</dd>
+            <dt>Backspace</dt><dd>遊戲速度回到 1x</dd>
+          </dl>
+        </section>
+        <section class="index_help-group" aria-labelledby="debugView">
+          <h3 id="debugView" class="_title">顯示</h3>
+          <dl class="index_help-list">
+            <dt>P</dt><dd>收合幀數表 + 連段傷害 + 按鍵紀錄</dd>
+            <dt>O</dt><dd>除錯顯示（座標、判定框、邊界牆）</dd>
+            <dt>X</dt><dd>被擋住時透視角色</dd>
+          </dl>
+        </section>
+        <section class="index_help-group" aria-labelledby="debugCamera">
+          <h3 id="debugCamera" class="_title">遊戲鏡頭與設置</h3>
+          <dl class="index_help-list">
+            <dt>V</dt><dd><span data-mode="fight">切換到自由模式</span><span data-mode="free">回到格鬥模式</span></dd>
+            <dt>\</dt><dd>控制台所有設定回到預設值</dd>
+            <dt>B</dt><dd>鏡頭避開物體</dd>
+            <dt>H</dt><dd>環繞鏡頭</dd>
+            <dt>滑鼠</dt><dd><span data-mode="fight">左鍵轉動、滾輪縮放鏡頭</span><span data-mode="free">移動轉鏡頭、左 / 右鍵輕 / 重攻擊、左右一起按中攻擊、中鍵鎖定對手、滾輪縮放</span></dd>
+          </dl>
+        </section>
       </section>
     </aside>
   </div>

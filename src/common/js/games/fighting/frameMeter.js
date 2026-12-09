@@ -5,6 +5,10 @@
 const TYPES = ['startup', 'active', 'recovery', 'stun', 'block', 'dash', 'down', 'invincible', 'armor', 'frozen', 'grab', 'prejump', 'air', 'landing']
 const JUMP_TYPES = ['prejump', 'air', 'landing'] // 跳躍：起跳前 / 滯空 / 落地硬直，另外統計
 const RULER_STEP = 10 // 刻度每幾格標一次幀數
+// 連續同一狀態幾幀以上，在那段最後一格標上總幀數（data-run，CSS 畫成白字黑底）
+const RUN_LABEL_MIN = 6
+// 顏色一樣的狀態算同一段連續（無敵 = 倒地的白色、落地硬直 = 收招的藍色）
+const RUN_GROUP = { invincible: 'down', landing: 'recovery' }
 
 /**
  * FrameMeter：仿快打旋風 6 的幀數表
@@ -49,6 +53,7 @@ export class FrameMeter {
     this.isRecording = false
     this.index = 0 // 這次記錄的第幾幀（0 起算，不受繞回影響）
     this.stats = []
+    this.runs = [] // 每一列目前這段連續狀態：{ type, length, cell（目前標數字的格子） }
 
     // 5. init
     this.init()
@@ -87,6 +92,7 @@ export class FrameMeter {
       this._clearRange(0, this.length)
       this.index = 0
       this.stats = this.rows.map(() => ({ attackStart: -1, firstActive: -1, activeCount: 0, attackFrames: 0, lastBusy: -1, prejump: 0, air: 0, landing: 0 }))
+      this.runs = this.rows.map(() => ({ type: null, length: 0, cell: null }))
       this.isRecording = true
       this._renderInfo(true)
     }
@@ -103,6 +109,7 @@ export class FrameMeter {
       cell.classList.remove(...TYPES.map(t => `is_${t}`))
       if (type) cell.classList.add(`is_${type}`)
       cell.title = `${frame}F`
+      this._trackRun(row, type, cell)
     })
 
     if (pos % RULER_STEP === 0) this.marks[pos / RULER_STEP].textContent = frame
@@ -118,6 +125,7 @@ export class FrameMeter {
       for (let i = start; i < end; i++) {
         row[i].classList.remove(...TYPES.map(t => `is_${t}`))
         row[i].removeAttribute('title')
+        delete row[i].dataset.run
       }
     })
     this._setMarks(start, end, base)
@@ -126,6 +134,24 @@ export class FrameMeter {
   /** [start, end) 格的刻度數字 */
   _setMarks(start, end, base) {
     for (let i = Math.ceil(start / RULER_STEP); i * RULER_STEP < end; i++) this.marks[i].textContent = base + i * RULER_STEP + 1
+  }
+
+  /**
+   * 連續狀態的總幀數：同一段連續時，數字搬到這段的最後一格（目前這格）；滿 RUN_LABEL_MIN 幀才標
+   * 換成別的狀態時，上一段的數字留在它最後一格
+   */
+  _trackRun(row, type, cell) {
+    const run = this.runs[row]
+    const group = type && (RUN_GROUP[type] ?? type)
+    delete cell.dataset.run // 繞回覆蓋到舊的格子：舊的數字拿掉
+    if (group && group === run.type) {
+      run.length++
+      if (run.cell && run.cell !== cell) delete run.cell.dataset.run
+    } else {
+      Object.assign(run, { type: group, length: 1 })
+    }
+    run.cell = cell
+    if (group && run.length >= RUN_LABEL_MIN) cell.dataset.run = run.length
   }
 
   _track(row, type) {

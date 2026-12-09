@@ -1,13 +1,22 @@
 /**
  * 合成音效的預設（playSynth）：name → 層 [{ type 波形, from → to 頻率（Hz）, duration 秒, volume 0 ~ 1,
  *   lowpass 低通（Hz，可省略）, attack 淡入秒數（預設 0.008，越長越柔、沒有衝擊感）, delay 延遲幾秒才開始（預設 0）}]
+ * enabled: false = 這層不播（保留設定）；label = 說明（GUI 顯示用）
+ * release = 最後幾秒才淡出（可省略：沒填 = 從淡入完就一路往下淡，聲音聽起來很短）
+ * type 'noise' = 白噪音經過帶通濾波：from → to 是濾波的中心頻率（掃頻 = 「刷—」的摩擦聲），q = 帶通的銳利度（越大越像金屬聲，預設 1）
  */
 const SYNTHS = {
-  // DG 不夠、衝刺取消改扣白血：柔和的低音警示「嗚—」（一聲，音高慢慢往下一點）；慢慢淡入，沒有重擊感
-  // 頻率避開 60 Hz 以下的超低頻（那種會「震」），三角波疊一點點讓聲音在小喇叭也聽得到
+  // DG 不夠、衝刺取消改扣白血：「唰—」往下沉的噪音（約 0.8 秒），跟衝刺取消的往上掃相反，聽得出是「不夠力」（GUI 試調出來的）
+  //   第 1 層：很寬的噪音（q 0.4）從高往低掃、拖比較長；第 2 層：窄的噪音（q 5）同樣往下掃，短一點、比較尖
   emptyRush: [
-    { type: 'sine', from: 140, to: 108, duration: 0.65, volume: 0.21, attack: 0.06 },
-    { type: 'triangle', from: 140, to: 108, duration: 0.65, volume: 0.065, attack: 0.06, lowpass: 500 },
+    { label: '往下掃（寬噪音）', type: 'noise', from: 5000, to: 1000, q: 0.4, duration: 0.8, volume: 0.4, attack: 0.001 },
+    { label: '往下掃（窄噪音）', type: 'noise', from: 5000, to: 1000, q: 5, duration: 0.4, volume: 0.5, attack: 0.001, release: 0.1 },
+  ],
+  // 衝刺取消發動：拔刀的「唰—」（約 0.45 秒）：兩層噪音一起從中音往高音掃（GUI「衝刺取消音效（試調）」調出來的）
+  //   第 1 層：寬一點的噪音（q 1）短促帶出起音；第 2 層：窄的噪音（q 5，比較像金屬摩擦）掃得更高、拖得比較長
+  rush: [
+    { label: '起音（寬噪音）', type: 'noise', from: 1000, to: 5000, q: 1, duration: 0.25, volume: 0.3, attack: 0.012, release: 0.15 },
+    { label: '刀刃摩擦（窄噪音往上掃）', type: 'noise', from: 1000, to: 8000, q: 5, duration: 0.45, volume: 0.5, attack: 0.001, release: 0.25 },
   ],
 }
 
@@ -41,6 +50,7 @@ export class Sound {
     this.ctx = new AudioContext({ latencyHint: 'interactive' })
     this.gain = this.ctx.createGain()
     this.gain.connect(this.ctx.destination)
+    this.synths = SYNTHS // 合成音效的設定（GUI 直接改，下一次播放就生效）
     this.buffers = {} // name → AudioBuffer
     this.volumes = {} // name → 個別音量
     this.playing = new Set() // 播放中的 AudioBufferSourceNode，stopAll 用
@@ -187,17 +197,33 @@ export class Sound {
     const layers = SYNTHS[name]
     if (!layers || this.ctx.state !== 'running') return
     const ctx = this.ctx
-    layers.forEach(({ type, from, to, duration, volume, lowpass, attack = 0.008, delay = 0 }) => {
+    layers.forEach(({ enabled = true, type, from, to, duration, volume, lowpass, q = 1, attack = 0.008, release, delay = 0 }) => {
+      if (!enabled || !volume || !duration) return
       const t = ctx.currentTime + delay
-      const osc = ctx.createOscillator()
-      osc.type = type
-      osc.frequency.setValueAtTime(from, t)
-      osc.frequency.exponentialRampToValueAtTime(to, t + duration)
+      let osc
+      let node
+      if (type === 'noise') {
+        // 白噪音 → 帶通濾波（中心頻率 from → to 掃過去）
+        osc = ctx.createBufferSource()
+        osc.buffer = this._getNoiseBuffer()
+        const band = ctx.createBiquadFilter()
+        band.type = 'bandpass'
+        band.Q.value = q
+        band.frequency.setValueAtTime(from, t)
+        band.frequency.exponentialRampToValueAtTime(to, t + duration)
+        node = osc.connect(band)
+      } else {
+        osc = ctx.createOscillator()
+        osc.type = type
+        osc.frequency.setValueAtTime(from, t)
+        osc.frequency.exponentialRampToValueAtTime(to, t + duration)
+        node = osc
+      }
       const gain = ctx.createGain()
       gain.gain.setValueAtTime(0.0001, t) // 延遲播放的層：振盪器 t 才開始，之前本來就沒聲音
       gain.gain.exponentialRampToValueAtTime(volume, t + attack) // 淡入（太短會有爆音、太長沒有起音）
+      if (release) gain.gain.setValueAtTime(volume, t + Math.max(attack, duration - release)) // 維持音量到最後 release 秒
       gain.gain.exponentialRampToValueAtTime(0.0001, t + duration)
-      let node = osc
       if (lowpass) {
         const filter = ctx.createBiquadFilter()
         filter.type = 'lowpass'
@@ -234,6 +260,17 @@ export class Sound {
   }
 
   // internal
+
+  /** 合成音效用的白噪音（1 秒，建立一次共用） */
+  _getNoiseBuffer() {
+    if (!this.noiseBuffer) {
+      const ctx = this.ctx
+      this.noiseBuffer = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
+      const data = this.noiseBuffer.getChannelData(0)
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
+    }
+    return this.noiseBuffer
+  }
 
   /** 補上還在等的循環播放；已經在播的也套用最後要求的音量（暫停期間天氣變了） */
   _applyLoops() {

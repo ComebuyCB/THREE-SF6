@@ -3,7 +3,7 @@
  *   wait：等開始（一開始載入完、按任意鍵開始之前），不能動、不倒數
  *   ready：畫面中間依序顯示 Ready → Fight（各 readyTime / fightTime 秒），結束才開打（phase 變 fight）
  *   fight：正常對打
- *   win：P2 被打倒，畫面中間顯示 You Win，winTime 秒後交給 onWinDone（main.js 讓兩人走回開場位置，走完再 startReady）
+ *   win：P2 被打倒，畫面中間顯示 You Win，winTime 秒後交給 onWinDone（main.js 讓兩人飛回開場位置，到了再 startReady）
  *   lose：P1 被打倒，出現選單：從頭開始（難度回 Lv 1）/ 再接再勵（難度不變），選完交給 onLoseChoice
  * 難度：level = 1 ~ levels.length（levels = ai.js AI_LEVELS 的 key），顯示在 P2 血條旁（Lv N）；打贏一局 levelUp
  */

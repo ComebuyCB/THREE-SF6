@@ -15,6 +15,8 @@
  *   3. 或繼承：class MyFighter extends Fighter { static moveSet = extendMoveSet(Fighter.moveSet, { ... }) }
  *
  * 招式數據（幀）：總幀數 = 動畫長度；前搖 startup、收招 recovery，中間全部是攻擊判定
+ * active：持續（攻擊判定幾幀）；有填時不用填 recovery，收招 = 總幀數 − startup − active（動畫裁切 / 補幀改了總幀數，收招跟著變）
+ *   幀數表的「發生」= startup + 1、「持續」= active、「全體」= 總幀數
  * hitStun：命中後對手的硬直幀數
  * hitstop：命中 / 被防禦時雙方停頓幾幀（頓幀）；沒填用 main.js 的 hitstopFrames；絕招命中一律不頓幀（被防禦照常）
  *   參考：輕拳 6、中拳 7、重拳 8
@@ -34,6 +36,7 @@
  *   能衍生、但沒有 chainCancel 的招式：其他攻擊鍵不能預約；絕招、cancelAttack 招式、衝刺取消照常可以預約
  * cancelAttack：跟絕招一樣可以取消普通攻擊：攻擊判定期間按 = 直接中斷出這招（不論有沒有打中）；前搖期間按 = 攻擊判定一到（第 1 幀判定完有沒有打中）就出；預約的優先順序：絕招 > 這種招式 > 普通攻擊
  * armor：{ to, hits } 霸體：第 1 ~ to 幀被非絕招攻擊打中時照常出招（不受擊），最多擋 hits 次，之後再被打照常受擊；傷害變成虛血
+ *   絕招（super）不用填：一律只有第一段攻擊判定（有抓技 = 抓取判定）的那幾幀有霸體、不限次數，前搖沒有（見 Fighter.hasArmor）；無敵期間照無敵
  * clash：打在對手也有 clash 的招式的霸體上時的演出，見 DI
  * hitstopTaken：出這招的期間被對手打中（含霸體擋下）時，頓幀乘上這個倍率（對手是絕招時本來就不頓幀）；對撞用 clash.hitstopRate
  * onTarget：{ attack, stand, block } 打到不同狀態的對手時覆蓋的數據：attack = 對手出招中、block = 被防禦、stand = 其他狀態
@@ -49,7 +52,7 @@
  * glow：{ color, strength, to, fade } 出招時全身發光：第 1 ~ to 幀亮著，之後 fade 幀淡出；strength 0 ~ 1
  * aura：{ color, to, fade, thickness } 出招時包在模型外圍的氣場（engine/render/aura.js：外殼光暈、火花，第 1 幀光環爆發），模型本身不變色
  *   亮到第 to 幀（不填 = 到招式結束前 fade 幀），再用 fade 幀淡出；thickness = 外殼離身體多遠（公尺，不填 = Aura 的預設 0.035）
- *   burstOnly = 沒有外殼，只在出招瞬間爆發一次（火花、光環、閃光；絕招凍結中也會馬上噴；to / fade / thickness 不用）；sparkLife = 火花壽命倍率
+ *   burstOnly = 沒有外殼，只在出招瞬間爆發一次（火花、光環、閃光；絕招凍結中也會馬上噴；to / fade / thickness 不用）；sparkLife = 火花壽命倍率；flareRate / flashRate = 閃光亮度 / 時間倍率
  *   絕招（super）沒寫 aura 時自動用 SUPER_AURA；寫 aura: null = 不要
  * desc：招式表（moveList.js）的說明
  * tags：招式表額外的標籤文字，例如 ['位移']
@@ -74,6 +77,7 @@
  * blockStun：被防禦時對手的防禦硬直幀數；沒填用人物的 blockStun
  * hitRadius：攻擊判定球半徑（公尺）；沒填用人物的 hitRadius
  * hitRadii：每一段個別的判定球半徑，順序同 hits（每次 repeatOnHit 都一樣）；陣列 [0.2, -1, 0.5]（-1 = 不指定）或物件 { last: 0.5 }（last = 最後一段）
+ * hitBonesBy：每一段個別的判定骨頭，格式同 hitRadii，例如 { last: ['RightHand'] }；沒寫到的段照 hitBones
  * hitScaleY：攻擊判定球上下（Y 軸）拉長幾倍，變成橢圓球（例如 1.5）；沒填 = 正圓球
  * hitLimb：{ bones, width, extend } 攻擊判定改成沿著肢體方向的長方體（取代判定球）
  *   bones：由根部到末端的骨頭，每相鄰兩根一個長方體，最後一段再往外延伸 extend 公尺；截面寬 width 公尺
@@ -98,6 +102,8 @@
  *   height：同時往上跳成拋物線，最高 height 公尺，第 to 幀剛好落地（不算空中狀態，被打斷時直接回到地面）
  *   afterFreeze：絕招演出凍結期間（拉近 + 停留）不移動，從鏡頭拉遠（遊戲恢復）的第一幀起到第 to 幀走完 distance
  *   toOpponent：不看 distance，開始移動的那一幀量到對手的距離，一路衝到對手面前（停在 lock.distance，沒有就推擠框貼齊），不限距離
+ *   peak：（搭配 toOpponent）移動的第 peak 幀是最高點：上升段先往前走 riseDistance 公尺，到最高點才量對手的位置，下墜段走到對手面前
+ *     （對手被擊飛 / 擊退中還在移動時，落點才跟得上）
  * missCut：{ judge, after, jumpTo, length, soundAfter } 揮空時提早收招：第 judge 個攻擊判定（1 起算；'grab' = 抓取判定）結束時還沒打中 / 抓到（被防禦也算），
  *   照原動畫再播 after 幀（後續，沒填 = 0），然後跳到第 jumpTo 幀（幀數表編號）播到最後（結尾）；確定揮空起不再有攻擊判定
  *   播放順序：攻擊 → 後續 after 幀 → 結尾（jumpTo ~ 最後一幀）
@@ -142,32 +148,32 @@ export const BASE_MOVE_SET = {
   // 每招依序分組：名稱 / 幀數 / 命中效果 / 傷害與量條 / 移動 / 判定 / 演出與音效
   normal: {
     // startup = 發生幀 - 1（快打的「發生 10F」= 第 10 幀第一次有攻擊判定）
-    // Punching_L 是右手出拳
+    // Punching_L 是右手出拳（裁切後 22 幀：發生 6F、持續 3F、收招 14F）
     light: {
       name: '輕攻擊',
-      startup: 7, recovery: 13, hitStun: 25, blockStun: 15, hitstop: 6,
+      startup: 5, active: 3, hitStun: 25, blockStun: 15, hitstop: 6,
       chainCancel: 5, chainMirror: true,
       knockback: 0.15,
       gauge: { hit: { dg: 600, oppDg: 0, sg: 300, oppSg: 100 }, block: { dg: 300, oppDg: -1000, sg: 150, oppSg: 100 } },
       hitBones: ['RightHand'],
     },
-    // Punching_M 是右手出拳，手臂約第 12~17 幀伸直（裁掉前 9 幀後）
+    // Punching_M 是右手出拳（裁切後 27 幀：發生 9F、持續 5F、收招 14F）
     medium: {
       name: '中攻擊',
-      startup: 11, recovery: 13, hitStun: 30, blockStun: 17, hitstop: 7,
+      startup: 8, active: 5, hitStun: 30, blockStun: 17, hitstop: 7,
       chainCancel: 5, chainMirror: true,
       hitShake: 1, knockback: 0.375,
       gauge: { hit: { dg: 900, oppDg: 0, sg: 300, oppSg: 100 }, block: { dg: 450, oppDg: -2000, sg: 150, oppSg: 100 } },
-      advance: { from: 1, to: 11, distance: 0.2 }, // 前搖期間（第 1 幀 ~ 攻擊判定前）往前 0.2 公尺 (0.375 - 0.2 = 0.175 擊退)
+      advance: { from: 1, to: 8, distance: 0.2 }, // 前搖期間（第 1 幀 ~ 攻擊判定前）往前 0.2 公尺 (0.375 - 0.2 = 0.175 擊退)
       hitBones: ['RightHand'],
     },
-    // Punching_H 是左手出拳
+    // Punching_H 是左手出拳（結尾補 1 幀，共 36 幀：發生 14F、持續 6F、收招 17F）
     heavy: {
       name: '重攻擊',
-      startup: 15, recovery: 13, hitStun: 35, blockStun: 20, hitstop: 8,
+      startup: 13, active: 6, hitStun: 35, blockStun: 20, hitstop: 8,
       hitShake: true, heavyHitEffect: true, knockback: 0.6,
       gauge: { hit: { dg: 1200, oppDg: 0, sg: 300, oppSg: 100 }, block: { dg: 600, oppDg: -3000, sg: 150, oppSg: 100 } },
-      advance: { from: 1, to: 15, distance: 0.4 }, // 前搖期間（第 1 幀 ~ 攻擊判定前）往前 0.4 公尺 (0.6 - 0.4 = 0.2 擊退)
+      advance: { from: 1, to: 13, distance: 0.4 }, // 前搖期間（第 1 幀 ~ 攻擊判定前）往前 0.4 公尺 (0.6 - 0.4 = 0.2 擊退)
       hitBones: ['LeftHand'],
     },
   },
@@ -175,15 +181,17 @@ export const BASE_MOVE_SET = {
   // 衍生攻擊（TC）：只能從 from 的招式接出來，觸發條件寫在每一招裡（from / by / on / cut，見上方說明）
   tc: {
     // 重 → 重：Punching_H 鏡像（右手出拳）；鏡像是整個模型左右翻，判定骨頭照樣填 LeftHand
+    // 裁切同重攻擊（開頭 9 幀，共 35 幀）：發生 16F、持續 5F、收招 15F
+    // 連段：重攻擊第 14 幀打中 → 收招少 cut 6 幀，再 16 幀後衍生 → 第 16 幀打到，共 32 幀 < 重攻擊受擊硬直 35
     TC_HH: {
       name: '重連擊', desc: '換另一隻手再打一拳', mirror: true,
       from: ['heavy'], by: ['heavy'], on: 'contact', cut: 6, // 重攻擊打中或被防禦 → 按重
-      chainEarly: 20, // 前搖比較長（20 幀）：從出拳第 1 幀就能按重預約重連擊2（預設只有攻擊判定前 5 幀，照節奏按會太早被丟掉）
-      startup: 20, recovery: 15, hitStun: 35, blockStun: 20, hitstop: 8,
+      chainEarly: 15, // 前搖比較長（15 幀）：從出拳第 1 幀就能按重預約重連擊2（預設只有攻擊判定前 5 幀，照節奏按會太早被丟掉）
+      startup: 15, active: 5, hitStun: 35, blockStun: 20, hitstop: 8,
       hitShake: true, heavyHitEffect: true, knockback: 0.6,
       damageAs: 'heavy',
       gauge: { hit: { dg: 1200, oppDg: 0, sg: 300, oppSg: 100 }, block: { dg: 600, oppDg: -3000, sg: 150, oppSg: 100 } },
-      advance: { from: 1, to: 20, distance: 0.4 },
+      advance: { from: 1, to: 15, distance: 0.4 },
       hitBones: ['LeftHand'],
     },
     // 重 → 重 → 重：MmaKick_H（裁掉前 22 幀後）右腳迴旋踢，第 20 幀發生，第 20 ~ 28 幀腳掃過前方
@@ -238,7 +246,7 @@ export const BASE_MOVE_SET = {
       hitLimb: { bones: ['LeftUpLeg', 'LeftLeg', 'LeftFoot'], width: 0.25, extend: 0.08 },
     },
     // 空中重攻擊（MmaKick，20 幀）：第 10 幀發生，攻擊判定最多 20 幀（第 10 ~ 29 幀，先落地就提早結束），之後接回跳躍動畫的後續
-    // MmaKick 是左腳踢出、右腳在下；判定是左小腿（膝蓋 → 腳踝再延伸到腳尖）
+    // MmaKick 是左腳踢出、右腳在下；判定是左腿整條：大腿（髖 → 膝蓋）＋ 小腿（膝蓋 → 腳踝再延伸到腳尖）
     airHeavy: {
       name: '空中重攻擊', replaces: 'heavy', // 空中按重拳出這招
       damageAs: 'heavy',
@@ -246,7 +254,7 @@ export const BASE_MOVE_SET = {
       holdUntilLand: true, activeFrames: 20,
       hitShake: true, knockback: 0.3,
       gauge: { hit: { dg: 1200, oppDg: 0, sg: 300, oppSg: 100 }, block: { dg: 600, oppDg: -3000, sg: 150, oppSg: 100 } },
-      hitLimb: { bones: ['LeftLeg', 'LeftFoot'], width: 0.25, extend: 0.12 },
+      hitLimb: { bones: ['LeftUpLeg', 'LeftLeg', 'LeftFoot'], width: 0.25, extend: 0.12 },
     },
   },
 
@@ -272,11 +280,14 @@ export const BASE_MOVE_SET = {
       name: '猴子繞花線', desc: '出招無敵，雙手繞圈快拳連打吸住對手，停頓蓄力後一記上勾拳打上天', command: { dir: 'back', button: 'medium' }, sgCost: 2,
       invincible: true, // 出招到第一次攻擊判定都無敵
       // 照動畫手的速度高峰：第 0 ~ 33 幀起手、8 下繞圈快拳（約 10 幀一下）、113 ~ 133 幀右手往下收的空檔、136 ~ 150 幀上勾，
-      // 最後一下放在第 160 幀右手舉到頭頂時（手只在身體前 0.25 公尺、比頭高）：判定球加大到 0.5（hitRadii），才碰得到對手
-      hits: [39, 51, 62, 72, 86, 95, 101, 109, [160, 165]], hitFrames: 4, hitStun: 60, blockStun: 30,
-      hitRadii: { last: 0.5 },
+      // 最後一下放在第 160 幀右手舉到頭頂時（手只在身體前 0.25 公尺、比頭高）：只用右手判定，判定球加大到 0.7（hitRadii），確保打得到
+      hits: [39, 51, 62, 72, 86, 95, 101, 109, [155, 160]], hitFrames: 4, hitStun: 60, blockStun: 30,
+      hitRadii: { last: 0.7 }, hitBonesBy: { last: ['RightHand'] },
       superDamage: 3000, minScaling: 0.4, hitDamages: { last: 1000 }, // 上勾拳 1000，前 8 下快拳平分剩下的 2000（各 250）
-      knockback: 0.1, launch: { distance: 2.5, height: 2.5, slow: 1.5 }, lock: { distance: 0.75 }, // 快拳吸住對手（受擊硬直撐過中間的空檔），最後一下往上打飛
+      knockback: 0.1, launch: { distance: 3.5, height: 2.5, slow: 1.5 }, // 最後一下往上打飛（從空中的高度起飛）
+      // 快拳吸住對手（受擊硬直撐過中間的空檔）；倒數第二下（第 8 下，第 109 幀）把對手垂直打上空中（x 不動）：
+      // 浮空同搖頭晃腦：飛走動畫第 20 幀升到最高 1 公尺，第 60 幀降到 0.6 公尺停在空中，動畫停在第 60 幀的姿勢，等最後一下上勾拳
+      lock: { distance: 0.75, juggle: { fromHit: 8, maxFrame: 20, maxHeight: 1.3, minFrame: 60, minHeight: 1.25, animHold: 44, animRestart: 2 } },
       cameraShake: [0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.05, 0.25],
       gauge: { hit: { dg: 0, oppDg: 0, sg: 0, oppSg: 0 }, block: { dg: 0, oppDg: 0, sg: 0, oppSg: 0 } },
       rootMotion: true,
@@ -288,7 +299,7 @@ export const BASE_MOVE_SET = {
       hits: [30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170], hitFrames: 2, hitStun: 60, blockStun: 30,
       knockback: 0.1, launch: { distance: 3 }, lock: { distance: 0.75 },
       gauge: { hit: { dg: 0, oppDg: 0, sg: 0, oppSg: 0 }, block: { dg: 0, oppDg: 0, sg: 0, oppSg: 0 } },
-      advance: { from: 1, to: 30, toOpponent: true, height: 0.2, afterFreeze: true },
+      advance: { from: 1, to: 30, toOpponent: true, height: 0.2, afterFreeze: true, peak: 5, riseDistance: 0.5 },
       animStart: 'hold',
       sounds: [{ name: 'wind_step_title', frame: 1 }],
     },
@@ -338,8 +349,11 @@ export const BASE_MOVE_SET = {
 
 export const MOVE_CATEGORIES = ['normal', 'tc', 'drive', 'air', 'special', 'super']
 
-/** 絕招預設的氣場（招式沒寫 aura 時）：沒有外殼，出招瞬間爆發一次（火花、光環、閃光）；顏色同絕招演出照在人物身上的聚光燈 */
-export const SUPER_AURA = { color: 0xffc040, burstOnly: true, sparkLife: 1.5 }
+/**
+ * 絕招預設的氣場（招式沒寫 aura 時）：沒有外殼，出招瞬間爆發一次（火花、光環、閃光）；顏色同絕招演出照在人物身上的聚光燈
+ * flareRate / flashRate：閃光的亮度 / 時間倍率（engine/render/aura.js burst）
+ */
+export const SUPER_AURA = { color: 0xffc040, burstOnly: true, sparkLife: 1, flareRate: 0.5, flashRate: 0.6 }
 
 /**
  * 以 base 為底套上 patch，回傳新的招式表（不改動 base）

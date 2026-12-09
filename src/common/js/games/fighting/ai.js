@@ -4,7 +4,7 @@
  * - 攻擊：只在打得到的距離出拳（依距離選輕 / 中 / 重），對手收招破綻時反擊，偶爾直接放絕招
  * - 防禦：對手出招時，經過反應時間後有一定機率防禦
  * - 連段：拳打中（不是被防禦）後照 combos 的路線接下去：拳 → 拳（攻擊取消）→ 0（衝刺取消）→ … → 絕招
- * - 難度：setLevel('Lv1' ~ 'Lv5')，見 AI_LEVELS
+ * - 難度：預設 Lv0（什麼都不做）；setLevel('Lv1' ~ 'Lv5')，見 AI_LEVELS
  */
 
 /**
@@ -43,7 +43,13 @@ export const COMBOS = [
 const toList = item => (Array.isArray(item) ? item : [item])
 
 /**
- * 難度（setLevel）：覆蓋下面 def 的同名設定
+ * 難度（setLevel）：FighterAI 的預設 = Lv0（什麼都不做：不走、不跳、不出招、不防禦）；
+ * Lv1 ~ Lv5 一層一層往上疊（每層 = 上一層 + 新的設定），越高行動越豐富
+ *   canMove：會走位（走近 / 後退 / 停一下）、跳（jumpInRate）
+ *   canDash：會衝刺（往前衝刺接近）
+ *   airAttack：跳起來後，下降時接近對手出空中重攻擊
+ *   attackRate / rawSuperRate：中立時在出拳距離內出拳 / 直接放絕招的機率
+ *   guardRate / punishRate / comboRate：對手出招時防禦、對手收招有破綻時反擊、打中後接連段的機率
  *   comboDropRate：連段每往下一步，有多少機率直接中斷
  *   attackWindows：出拳距離區間 { 招式: [最近, 最遠] }（兩人中心距離，公尺）；有填就照區間選招、不在區間內會走位調整距離
  *   whiffPunish：對手揮空（沒碰到人）收招時一定反擊，用當下距離打得到的拳
@@ -60,63 +66,89 @@ const toList = item => (Array.isArray(item) ? item : [item])
  *   adaptive：短時間內被打中 2 次以上，就提高防禦機率（學乖了）
  *   cornerEscape：被逼到牆邊、對手貼近時，有機會往前跳過對手逃出牆角
  *   counterPoke：截擊。對手出慢的拳（例如重拳）時，算對手還有幾幀出判定；自己更快的拳（輕 / 中）來得及先打到、距離也夠，就直接出拳打斷
- *   whiffSuper：對手揮空時，算收招還剩幾幀；whiffSuperMove（閃身步）從按下到打到來得及，就用它反擊
+ *   whiffSuper / whiffSuperRate：對手揮空時，算收招還剩幾幀；whiffSuperMove（閃身步）從按下到打到來得及，就有 whiffSuperRate 機率用它反擊
  *   diCounterRate：看到對手出動力衝擊，反應時間後也出動力衝擊反擊的機率（DG 要夠）
  *   rawDiRate：中立時在中距離（rawDiRange）主動出動力衝擊的機率（每次做走位決定時骰一次，DG 要夠；gaugeAware 會多留 2 格 DG 給衝刺取消）
- *   reversal：被壓制（短時間內連續防禦 pressureBlocks 次）時用無敵絕招 reversalMove（狗熊哆嗦毛）反打：
- *     - 看準時機（reversalRate）：對手下一招的攻擊判定會落在無敵時間內才放
+ *   closeGrabRate：進攻中貼身（closeGrabRange 內）、對手最近有在防禦 → 每次做決定有這個機率裸出 closeGrabMove（浪子踢球，防禦不了）；
+ *     放過一次後 closeGrabCooldown 幀內不再放
+ *   reversal：被壓制（短時間內連續防禦 pressureBlocks 次）時用無敵絕招 reversalMove（狗熊哆嗦毛）反打；
+ *     很近（reversalCloseRange 內）時改從 reversalCloseMoves 照權重挑（狗熊 / 浪子踢球 / 猴子繞花線 / 動力衝擊）：
+ *     - 看準時機（reversalRate）：對手下一招的攻擊判定會落在無敵（動力衝擊 = 霸體）時間內才放
  *     - 無條件（reversalRandomRate）：連防到第 pressureBlocks 次、一能動就直接放，不管時機（可能被擋 / 揮空）
  */
 const WINDOWS = { light: [0, 1.4], medium: [1.4, 1.6], heavy: [1.6, 1.8] }
-// 電腦難度（Lv1 ~ Lv5，回合打贏一局 +1）：沒寫到的設定照 FighterAI 的預設（= Lv3）
+// Lv0 = FighterAI 預設（什麼都不做）；每一層 = 上一層 + 這層寫的設定
+// Lv1：只會前後走、跳，不出招、不防禦、不衝刺
+const Lv1 = {
+  canMove: true,
+  jumpInRate: 0.15,
+}
+// Lv2：會出拳、防禦、反擊、接連段（連段常斷）、衝刺、空中攻擊，偶爾放絕招 / 動力衝擊
+const Lv2 = {
+  ...Lv1,
+  canDash: true,
+  airAttack: true,
+  jumpInRate: 0.08,
+  attackRate: 0.35,
+  rawSuperRate: 0.03,
+  guardRate: 0.5,
+  punishRate: 0.5,
+  comboRate: 0.9,
+  comboDropRate: 0.25,
+  diCounterRate: 0.1,
+  rawDiRate: 0.01,
+  reaction: [10, 18],
+}
+// Lv3：連段不斷、防禦 / 反應變好、動力衝擊用得更多
+const Lv3 = {
+  ...Lv2,
+  comboDropRate: 0,
+  guardRate: 0.6,
+  diCounterRate: 0.3,
+  rawDiRate: 0.02,
+  reaction: [8, 16],
+}
+// Lv4：照距離選招、對空、被防禦後不硬上、看量條做事
+const Lv4 = {
+  ...Lv3,
+  guardRate: 0.8,
+  diCounterRate: 0.5,
+  rawDiRate: 0.025,
+  reaction: [6, 12],
+  attackWindows: WINDOWS,
+  antiAir: true,
+  blockSafety: true,
+  gaugeAware: true,
+}
+// Lv5：全部進階技巧
+const Lv5 = {
+  ...Lv4,
+  guardRate: 0.95,
+  diCounterRate: 0.7,
+  rawDiRate: 0.03,
+  reaction: [4, 8],
+  whiffPunish: true,
+  dodgeGrab: true,
+  punishSuper: true,
+  meaty: true,
+  footsies: true,
+  adaptive: true,
+  cornerEscape: true,
+  counterPoke: true,
+  whiffSuper: true,
+  whiffSuperRate: 0.3,
+  closeGrabRate: 0.04,
+  reversal: true,
+  reversalRate: 0.15,
+  reversalRandomRate: 0.1,
+}
+// 電腦難度（Lv1 ~ Lv5，回合打贏一局 +1）
 export const AI_LEVELS = {
-  // Lv1：只會前後走、跳，不出招、不防禦、不衝刺（passive）
-  Lv1: {
-    name: 'Lv1',
-    passive: true,
-    jumpInRate: 0.15,
-  },
-  Lv2: {
-    name: 'Lv2',
-    comboDropRate: 0.25,
-    guardRate: 0.5,
-    diCounterRate: 0.1,
-    rawDiRate: 0.01,
-    reaction: [10, 18]
-  },
-  Lv3: { name: 'Lv3' },
-  Lv4: {
-    name: 'Lv4',
-    guardRate: 0.8,
-    diCounterRate: 0.5,
-    rawDiRate: 0.025,
-    reaction: [6, 12],
-    attackWindows: WINDOWS,
-    antiAir: true,
-    blockSafety: true,
-    gaugeAware: true,
-  },
-  Lv5: {
-    name: 'Lv5',
-    guardRate: 0.95,
-    diCounterRate: 0.7,
-    rawDiRate: 0.03,
-    reaction: [4, 8],
-    attackWindows: WINDOWS,
-    whiffPunish: true,
-    dodgeGrab: true,
-    punishSuper: true,
-    antiAir: true,
-    blockSafety: true,
-    gaugeAware: true,
-    meaty: true,
-    footsies: true,
-    adaptive: true,
-    cornerEscape: true,
-    counterPoke: true,
-    whiffSuper: true,
-    reversal: true,
-  },
+  Lv1: { name: 'Lv1', ...Lv1 },
+  Lv2: { name: 'Lv2', ...Lv2 },
+  Lv3: { name: 'Lv3', ...Lv3 },
+  Lv4: { name: 'Lv4', ...Lv4 },
+  Lv5: { name: 'Lv5', ...Lv5 },
 }
 
 const rand = (min, max) => min + Math.random() * (max - min)
@@ -128,13 +160,6 @@ export class FighterAI {
     const def = {
       // 出拳距離（兩人中心距離，公尺）：超過就不出這招；實際打不打得到看動畫，揮空太多可以調小
       ranges: { light: 0.95, medium: 1.05, heavy: 1.15 },
-      reaction: [8, 16], // 看到對手出招到開始防禦的反應時間（幀）
-      guardRate: 0.6, // 對手出招時會防禦的機率
-      punishRate: 0.5, // 對手收招有破綻時反擊的機率
-      comboRate: 0.9, // 打中後接連段的機率
-      attackRate: 0.35, // 在出拳距離內、每次做決定時出拳的機率
-      rawSuperRate: 0.03, // 在出拳距離內直接放絕招的機率
-      jumpInRate: 0.08, // 中距離跳入的機率
       supers: ['dog_bear', 'shake_head', 'kick_ball', 'dodge_step'], // 不在連段中（直接放、抓破綻）用的絕招；連段用的見 COMBOS、COMBO_SUPERS
       canSuper: () => true, // (key) → 現在 SG 夠不夠放這招絕招（沒給 key = 夠不夠 1 格；main.js 提供）
       getGauges: () => null, // () => { self, opp }：雙方的 Gauge（gaugeAware 用；main.js 提供）
@@ -143,17 +168,30 @@ export class FighterAI {
       whiffSuperMove: 'dodge_step', // whiffSuper 用的絕招
       whiffSuperRange: 3, // whiffSuper：距離多遠以內才用（閃身步會衝過去）
       reversalMove: 'dog_bear', // reversal 用的無敵絕招
+      // reversal：距離 reversalCloseRange 以內時，改從這些照權重挑（SG / DG 不夠的不挑）；遠一點只用 reversalMove
+      reversalCloseMoves: { dog_bear: 0.25, kick_ball: 0.25, monkey_yarn: 0.25, DI: 0.25 },
+      reversalCloseRange: 1,
       pressureBlocks: 3, // reversal：最近 pressureFrames 幀內防禦幾次算被壓制
       pressureFrames: 150,
-      reversalRate: 0.3, // reversal：被壓制時，看準對手前搖用無敵絕招反打的機率（每次對手出招判斷一次）
-      reversalRandomRate: 0.3, // reversal：連續防禦到第 pressureBlocks 次、一能動就不管時機直接放的機率
+      closeGrabMove: 'kick_ball', // closeGrabRate：貼身裸出的抓技絕招
+      closeGrabRange: 1, // closeGrabRate：距離多近才放（浪子踢球抓取範圍 1 公尺）
+      closeGrabCooldown: 600, // closeGrabRate：放過一次後幾幀內不再放
       rawDiRange: [1, 2.2], // rawDiRate：主動出動力衝擊的距離（兩人中心距離，公尺；動力衝擊前搖會往前衝 1 公尺）
       airToAirRate: 0.35, // antiAir：對手跳過來時，自己也跳起來空中迎擊的機率（其餘在地面等落地出拳）
-      // 以下是難度相關（見 AI_LEVELS），預設 = Lv3
-      passive: false, // 只走位、跳（不出招、不防禦、不衝刺），Lv1 用
+      // 以下是難度相關（見 AI_LEVELS）：預設 = Lv0，什麼都不做
+      canMove: false, // 會走位、跳
+      canDash: false, // 會衝刺
+      airAttack: false, // 跳起來會出空中攻擊
+      reaction: [10, 18], // 看到對手出招到開始防禦的反應時間（幀）
+      guardRate: 0, // 對手出招時會防禦的機率
+      punishRate: 0, // 對手收招有破綻時反擊的機率
+      comboRate: 0, // 打中後接連段的機率
       comboDropRate: 0,
-      diCounterRate: 0.3,
-      rawDiRate: 0.02,
+      attackRate: 0, // 在出拳距離內、每次做決定時出拳的機率
+      rawSuperRate: 0, // 在出拳距離內直接放絕招的機率
+      jumpInRate: 0, // 中距離跳入的機率（遠距離跳入也照這個比例）
+      diCounterRate: 0,
+      rawDiRate: 0,
       attackWindows: null,
       whiffPunish: false,
       dodgeGrab: false,
@@ -167,7 +205,11 @@ export class FighterAI {
       cornerEscape: false,
       counterPoke: false,
       whiffSuper: false,
+      whiffSuperRate: 0, // whiffSuper：對手每次揮空，用閃身步反擊的機率（沒用到就照一般揮空反擊）
+      closeGrabRate: 0,
       reversal: false,
+      reversalRate: 0, // reversal：被壓制時，看準對手前搖用無敵絕招反打的機率（每次對手出招判斷一次）
+      reversalRandomRate: 0, // reversal：連續防禦到第 pressureBlocks 次、一能動就不管時機直接放的機率
     }
 
     // 1. merge options
@@ -182,7 +224,7 @@ export class FighterAI {
     // 2. assign public config
     Object.assign(this, def)
     this.baseConfig = { ...def } // 難度沒寫到的設定回到這裡
-    this.level = 'Lv3'
+    this.level = 'Lv0'
 
     // 4. setup runtime state
     this.reset()
@@ -212,12 +254,15 @@ export class FighterAI {
     this.pressureRolled = false // reversal：這一輪壓制已經骰過「無條件施放」
     this.oppJump = null // antiAir：對手這次跳躍的應對 { mode: 'air' | 'ground', done }
     this.counteredMove = null // counterPoke / reversal：已經處理過的那次對手出招（開始幀）
+    this.oppBlockAt = -Infinity // closeGrabRate：對手最後一次在防禦的幀
+    this.closeGrabAt = -Infinity // closeGrabRate：上次裸出抓技的幀
     this.stageHalfWidth = 6
     this.frame = 0
     this.plan = null // 走位計畫：{ move: -1 / 0 / 1（相對對手：1 = 靠近）, until }
     this.combo = null // 連段中：{ route, step, pressedStep, idle }
     this.guard = null // 對手這一招的防禦決定：{ at, will }
     this.punish = null // 對手這一招收招時是否反擊
+    this.whiffSuperRoll = false // whiffSuper：對手這一招揮空時，是否用閃身步反擊
     this.diCounter = null // 用動力衝擊反擊對手的動力衝擊：{ at, until }
     this.prev = { self: null, opp: null } // 上一幀的狀態，判斷「剛開始出招」用
     this.comboFrom = null // 已經判斷過要不要連段的那次出招（同一下命中只判斷一次）
@@ -230,8 +275,9 @@ export class FighterAI {
    */
   think(self, opp, stageHalfWidth = 6) {
     const out = this._decide(self, opp, stageHalfWidth)
-    // passive（Lv1）：照常走位、跳，其他按鍵都拿掉（後退本來就算防禦，這裡不另外按防禦）
-    return this.passive ? { ...out, attack: null, rush: false, dash: 0, guard: false } : out
+    // 不會走位（Lv0）：走、跳、衝刺都拿掉；不會衝刺：衝刺拿掉
+    if (!this.canMove) return { ...out, move: 0, jump: false, dash: 0 }
+    return this.canDash ? out : { ...out, dash: 0 }
   }
 
   /** think 的本體：照難度設定決定這一幀的按鍵 */
@@ -252,6 +298,7 @@ export class FighterAI {
     // reversal：記下開始防禦的時間（連續防禦也算，每次對手出招都會重新進入防禦硬直）
     if (self.state === 'block' && (prevSelfState !== 'block' || self.stateFrame === 0)) this.blockTimes.push(this.frame)
     this.blockTimes = this.blockTimes.filter(f => this.frame - f < this.pressureFrames)
+    if (opp.state === 'block') this.oppBlockAt = this.frame
     const guardRate = this.adaptive && this.hitTimes.length >= 2 ? Math.min(0.98, this.guardRate + 0.15) : this.guardRate
 
     // blockSafety：自己的攻擊被防禦（碰到但沒打中）→ 之後先防禦一小段時間
@@ -267,6 +314,7 @@ export class FighterAI {
       const isThreat = dist < 2.4 || move?.isSuper
       this.guard = isThreat ? { at: this.frame + randInt(...this.reaction), will: Math.random() < guardRate } : null
       this.punish = Math.random() < this.punishRate
+      this.whiffSuperRoll = Math.random() < this.whiffSuperRate
       // 對手出動力衝擊：反應時間後也出動力衝擊（要在對手的攻擊判定前出，才有霸體接住）
       const isCounter = opp.currentMove === 'DI' && dist < 2.4 && Math.random() < this.diCounterRate
       this.diCounter = isCounter ? { at: this.frame + randInt(...this.reaction), until: this.frame + 30 } : null
@@ -289,14 +337,14 @@ export class FighterAI {
     if (this.punishSuper && self.state === 'block' && oppMove?.isSuper) this.superPunish = { until: this.frame + 150 }
 
     // 1.55 reversal（無條件）：連續防禦到第 pressureBlocks 次、一能動就有 reversalRandomRate 機率直接放無敵絕招（不管時機，可能被擋 / 揮空）
-    const revMove = self.moves[this.reversalMove]
     const isPressured = this.blockTimes.length >= this.pressureBlocks
     if (!isPressured) this.pressureRolled = false
-    if (this.reversal && isPressured && !this.pressureRolled && self.canAct && revMove && this.canSuper(this.reversalMove)) {
+    if (this.reversal && isPressured && !this.pressureRolled && self.canAct) {
       this.pressureRolled = true // 這一輪壓制只骰一次
-      if (Math.random() < this.reversalRandomRate) {
+      const key = Math.random() < this.reversalRandomRate ? this._pickReversal(self, dist) : null
+      if (key) {
         this.blockTimes = []
-        out.attack = this.reversalMove
+        out.attack = key
         return out
       }
     }
@@ -308,12 +356,15 @@ export class FighterAI {
       const reaction = this.reaction[0]
       // reversal（看準時機）：被壓制中、對手的判定會落在無敵時間內 → reversalRate 機率用無敵絕招反打
       // 絕招從出招到第一次攻擊判定都無敵（invincibleFrames 更長時照它）；演出凍結時對手也不動，無敵從遊戲恢復後算
-      const invincible = Math.max(revMove?.invincibleFrames ?? 0, this.getSuperStartup(self, this.reversalMove))
-      if (this.reversal && isPressured && revMove && this.canSuper(this.reversalMove) && toActive <= invincible - 2 && toActive > 1) {
+      // 只挑無敵時間蓋得住對手判定的招
+      const revKey = this.reversal && isPressured && toActive > 1
+        ? this._pickReversal(self, dist, k => toActive <= this._getInvincible(self, k) - 2)
+        : null
+      if (revKey) {
         this.counteredMove = oppMoveStart // 不管有沒有放，這一招只判斷一次
         if (Math.random() < this.reversalRate) {
           this.blockTimes = []
-          out.attack = this.reversalMove
+          out.attack = revKey
           return out
         }
       }
@@ -337,7 +388,7 @@ export class FighterAI {
     if (this.diCounter && this.frame >= this.diCounter.at) {
       const isLate = this.frame > this.diCounter.until || opp.state !== 'attack' || opp.currentMove !== 'DI'
       if (isLate) this.diCounter = null
-      else if (self.canAct && (this.getGauges()?.self.dg ?? Infinity) >= (self.moves.DI?.dgCost ?? Infinity)) {
+      else if (self.canAct && (this.getGauges()?.self.usableDg ?? Infinity) >= (self.moves.DI?.dgCost ?? Infinity)) {
         this.diCounter = null
         out.attack = 'DI'
         return out
@@ -354,7 +405,7 @@ export class FighterAI {
     // 3. 空中：下降時接近對手就出空中重攻擊；對手也在空中（空中迎擊）就早一點出
     if (self.state === 'air') {
       const minFrame = self.jump.air * (opp.isAirborne ? 0.15 : 0.4)
-      if (!self.hasAirAttacked && dist < 1.4 && self.airFrame >= minFrame) out.attack = 'heavy'
+      if (this.airAttack && !self.hasAirAttacked && dist < 1.4 && self.airFrame >= minFrame) out.attack = 'heavy'
       return out
     }
 
@@ -399,7 +450,7 @@ export class FighterAI {
     if (opp.state === 'attack' && opp.getFrameType() === 'recovery' && (this.punish || isWhiff)) {
       const recoveryLeft = opp.stateLength - opp.stateFrame
       // whiffSuper：對手揮空、收招剩下的幀數夠閃身步從按下打到 → 用閃身步反擊
-      if (this.whiffSuper && isWhiff && this.canSuper(this.whiffSuperMove) && dist <= this.whiffSuperRange && self.moves[this.whiffSuperMove]
+      if (this.whiffSuper && isWhiff && this.whiffSuperRoll && this.canSuper(this.whiffSuperMove) && dist <= this.whiffSuperRange && self.moves[this.whiffSuperMove]
         && this.getSuperStartup(self, this.whiffSuperMove) + 2 < recoveryLeft) {
         this.punish = false
         out.attack = this.whiffSuperMove
@@ -407,7 +458,8 @@ export class FighterAI {
       }
       // gaugeAware：收招破綻夠長（還有 20 幀以上）、絕招量條夠 → 一半機率直接用絕招反擊
       if (this.gaugeAware && this.canSuper() && recoveryLeft > 20 && dist < 2 && Math.random() < 0.5) {
-        const superKey = this._pickSuper(self)
+        // 揮空時沒骰到閃身步：這裡也不挑閃身步（不然還是很常出）
+        const superKey = this._pickSuper(self, isWhiff && this.whiffSuper ? [this.whiffSuperMove] : [])
         if (superKey) {
           this.punish = false
           out.attack = superKey
@@ -457,7 +509,7 @@ export class FighterAI {
     if (!cost || dist < near || dist > far) return false
     const gauge = this.getGauges()?.self
     if (!gauge) return true
-    return gauge.dg >= cost + (this.gaugeAware ? gauge.barSize * 2 : 0)
+    return gauge.usableDg >= cost + (this.gaugeAware ? gauge.barSize * 2 : 0)
   }
 
   /** 剛開始一個新招式：上一幀不是出招，或換了招式，或同一招從頭開始（連打） */
@@ -480,6 +532,13 @@ export class FighterAI {
     if (this._canRawDI(self, dist) && Math.random() < this.rawDiRate) {
       out.attack = 'DI'
       return hold(0, 30, 45)
+    }
+
+    // closeGrabRate：貼身、對手最近 1.5 秒內有在防禦 → 偶爾裸出浪子踢球（抓技，防禦不了）
+    if (this._canCloseGrab(self, dist) && Math.random() < this.closeGrabRate) {
+      this.closeGrabAt = this.frame
+      out.attack = this.closeGrabMove
+      return hold(0, 20, 30)
     }
 
     // 出拳距離內
@@ -516,7 +575,7 @@ export class FighterAI {
         out.dash = toward
         return hold(1, 15, 25)
       }
-      if (r < 0.25 && dist < 3.2) {
+      if (r >= 0.2 && r < 0.2 + this.jumpInRate * 0.6 && dist < 3.2) {
         out.jump = true
         out.move = toward
         return hold(1, 50, 55)
@@ -628,9 +687,47 @@ export class FighterAI {
   }
 
   /** 隨機挑一個這個人物有動作、SG 夠的絕招；沒有 = null */
-  _pickSuper(self) {
-    const list = this.supers.filter(k => self.actions[k] && self.moves[k] && this.canSuper(k))
+  _pickSuper(self, exclude = []) {
+    const list = this.supers.filter(k => !exclude.includes(k) && self.actions[k] && self.moves[k] && this.canSuper(k))
     return list.length ? pick(list) : null
+  }
+
+  /**
+   * 從按下起、對手實際經過的無敵幀數
+   * 絕招：到第一次攻擊判定（抓技 = 抓取判定，例如浪子踢球）為止，invincibleFrames 更長時照它；一般招式（動力衝擊）：霸體 armor.to
+   */
+  _getInvincible(self, key) {
+    const move = self.moves[key]
+    if (!move.isSuper) return move.armor?.to ?? 0
+    let frames = this.getSuperStartup(self, key)
+    if (move.grab) frames -= Math.max(0, self.getFirstActiveFrame(move) - move.grab.from)
+    return Math.max(move.invincibleFrames ?? 0, frames)
+  }
+
+  /** 這招現在能不能出：有這招；絕招看 SG，動力衝擊這類看 DG（dgCost） */
+  _canUse(self, key) {
+    const move = self.moves[key]
+    if (!move) return false
+    if (move.isSuper) return this.canSuper(key)
+    return (this.getGauges()?.self.usableDg ?? Infinity) >= (move.dgCost ?? 0)
+  }
+
+  /** closeGrabRate：貼身、對手最近有在防禦、冷卻過了、SG 夠、自己有這招 */
+  _canCloseGrab(self, dist) {
+    const key = this.closeGrabMove
+    return this.closeGrabRate > 0 && dist <= this.closeGrabRange && this.frame - this.oppBlockAt < 90
+      && this.frame - this.closeGrabAt > this.closeGrabCooldown && !!self.actions[key] && this._canUse(self, key)
+  }
+
+  /**
+   * reversal 用的反打招式：距離 reversalCloseRange 以內照 reversalCloseMoves 權重挑，遠一點只用 reversalMove
+   * @param {(key: string) => boolean} [isOk] 額外條件（例如無敵 / 霸體時間蓋得住對手判定）
+   */
+  _pickReversal(self, dist, isOk = () => true) {
+    const weights = dist <= this.reversalCloseRange ? this.reversalCloseMoves : { [this.reversalMove]: 1 }
+    const list = Object.entries(weights).filter(([k, w]) => w > 0 && this._canUse(self, k) && isOk(k))
+    let r = Math.random() * list.reduce((sum, [, w]) => sum + w, 0)
+    return list.find(([, w]) => (r -= w) < 0)?.[0] ?? null
   }
 
   /**
@@ -691,7 +788,7 @@ export class FighterAI {
         combo.route = [...combo.route.slice(0, combo.step), finisher]
       }
       // gaugeAware：動力槽不夠衝刺取消（會產生虛血、扣血）→ 連段停在這裡
-      const isDgShort = this.gaugeAware && gauges && combo.key === 'rush' && gauges.self.dg < gauges.self.barSize * gauges.self.rushBars
+      const isDgShort = this.gaugeAware && gauges && combo.key === 'rush' && gauges.self.usableDg < gauges.self.barSize * gauges.self.rushBars
       if (!combo.key || isDgShort) {
         this.combo = null
         return false

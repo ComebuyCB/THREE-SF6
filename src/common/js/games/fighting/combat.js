@@ -53,9 +53,14 @@ export class Combat {
         // SA 傷害不跟 SG 綁：招式沒寫 superDamage（總傷害）/ minScaling（每一擊最低補正，只影響 SA 自己）時用這兩個
         superDamage: 2000,
         superMinScaling: 0.5,
+        diCounterRate: 1.5, // 反 DI：用動力衝擊打中「正在出動力衝擊」的對手，這一下傷害 × 這個倍率
       },
       // 空中命中（被打的人在空中、不是打飛）：被打的人停在空中幾幀（垂直速度 0），之後正常下墜；攻擊方照常下墜
       airHitHangFrames: 10,
+      // 相殺（_checkClash）：雙方的攻擊判定互相碰到 → 兩招這一段都作廢，雙方都被對方這一招彈開：
+      // 硬直 = 對方招式的 blockStun × stunRate、擊退 = 對方招式的 knockback × knockRate（跟被防禦一樣，重拳彈得比輕拳久、遠）
+      // 絕招、抓技、霸體中、無敵中不算相殺（照原本的規則）
+      clashRules: { enabled: true, stunRate: 1, knockRate: 1, hitstopRate: 2 },
       // 跟模式有關的處理（main.js 提供）
       hooks: {
         onHit: null, // (attacker, target, { move, isLaunch, isBlock, isAbsorb（霸體擋下）, clash, hitstop }) → 鏡頭晃動、命中鏡頭、受擊搖晃
@@ -143,7 +148,7 @@ export class Combat {
   }
 
   _newComboStat() {
-    return { scale: 1, damage: 0, last: 0 }
+    return { scale: 1, damage: 0, last: 0, lastBase: 0 } // last = 上一擊實際傷害（補正後）、lastBase = 上一擊補正前的基礎傷害
   }
 
   /** 血量與量條回到初始值（重新開始、換人物時由 main.js 呼叫） */
@@ -190,7 +195,7 @@ export class Combat {
       const move = f[slot].moves[inputs[slot].attack]
       if (move?.isSuper && !this.gauges[slot].canSuper(move.sgCost)) inputs[slot].attack = null
       // 動力衝擊：DG 不夠（dgCost）、人在空中（groundOnly）不能出
-      if (move?.dgCost > this.gauges[slot].dg || (move?.groundOnly && f[slot].isAirborne)) inputs[slot].attack = null
+      if (move?.dgCost > this.gauges[slot].usableDg || (move?.groundOnly && f[slot].isAirborne)) inputs[slot].attack = null
     })
 
     // 衝刺取消：按下的瞬間（或預約後碰到對手時）發光並頓幀，頓幀結束的下一幀才開始衝刺
@@ -199,6 +204,8 @@ export class Combat {
       if (slot) {
         const fighter = f[slot]
         fighter.startGlow()
+        this.sound?.playSynth('rush') // 發動音效（engine/audio/sound.js SYNTHS.rush）：停頓的第 1 幀就播
+        fighter.isRushSounded = true // 停頓結束、真的開始衝刺時不再播一次
         this.hitstop = fighter.rush.freezeFrames
         this.rushFreeze = { fighter, frame: 0 }
         this._keepInputs(inputs) // 同一幀按的招式留到停頓結束再交給 Fighter 記住
@@ -239,6 +246,9 @@ export class Combat {
       const st = this.input[slot]
       // 衝刺取消開始（打中後、前 + 0、空中）：扣 rushBars 格 DG（gauge.js）
       if (fighter.startedRush) {
+        // 發動音效：沒有經過停頓的衝刺取消（自由狀態「前 + 0」、空中「前 + 0」）在這裡播
+        if (!fighter.isRushSounded) this.sound?.playSynth('rush')
+        fighter.isRushSounded = false
         if (this.gauges[slot].useRush()) this.sound?.playSynth('emptyRush') // DG 不夠、改扣白血：低沉的提示音
         this.gauges[slot].pauseDgRegen(this.gauges[slot].rushDgDelay) // 衝刺取消開始起 rushDgDelay 幀不回復 DG
         const stat = this.comboStats[slot]
@@ -252,7 +262,7 @@ export class Combat {
       // 出招消耗 DG（dgCost）
       const dgCost = fighter.startedMove && fighter.getCurrentMove()?.dgCost
       if (dgCost) {
-        this.gauges[slot].addDg(-dgCost)
+        this.gauges[slot].useDg(dgCost) // 虛格中扣虛格 DG
         this.gauges[slot].pauseDgRegen(this.gauges[slot].costDgDelay)
       }
       // 收招預約：開始出招就用掉；已經能動卻沒出招（例如在空中）就丟掉
@@ -271,6 +281,7 @@ export class Combat {
     // 轉身以雙方身體受擊框為準：先算判定框，有人轉身再重算一次
     this._updateBoxes()
     if (this.space.faceOpponents(f.p1, f.p2)) this._updateBoxes()
+    this._checkClash()
     this._checkHits()
     this._updateDgLock()
     this._checkKO()
@@ -434,13 +445,14 @@ export class Combat {
 
   /**
    * 這一幀要開始的絕招：能動時、衝刺取消中、或動作的最後一幀（預約的絕招從上一個動作的結尾直接接上）
-   * 普通拳的攻擊判定期間按絕招：直接中斷出絕招（不論有沒有打中）
+   * 普通拳碰到對手（打中或被防禦）後、取消時段內按絕招：直接中斷出絕招；揮空不能取消，要等這招收完
    * @returns {{ key: string, isFromNeutral: boolean } | null}
    */
   _getSuperStart(f, input) {
     const chainSuper = f.chainKey && f.moves[f.chainKey]?.isSuper && f.connected && f.state === 'attack' && f.framesUntilFree <= 1 ? f.chainKey : null
     const rushSuper = f.isRushReady && f.moves[f.rushAttack]?.isSuper ? f.rushAttack : null
-    const isSuperCancel = f.isInCancelWindow // 攻擊判定 ~ 碰到對手後收招開始的前 cancelLate 幀：立刻取消接出
+    // 攻擊判定 ~ 碰到對手後收招開始的前 cancelLate 幀：立刻取消接出；揮空（還沒打中或被防禦）不能取消，前搖先按的會等到碰到對手才出
+    const isSuperCancel = f.isInCancelWindow && f.connected
     const cancelSuper = isSuperCancel && f.moves[f.cancelKey]?.isSuper ? f.cancelKey : null // 前搖時先按的，攻擊判定到了
     const key = chainSuper || (f.moves[input.attack]?.isSuper ? input.attack : null) || rushSuper || cancelSuper
     if (!key || !(chainSuper || isSuperCancel || f.canAct || f.isRushReady || (f.framesUntilFree <= 1 && !f.isRush))) return null
@@ -474,6 +486,7 @@ export class Combat {
     if (!rf) return
     rf.frame++
     const { fighter } = rf
+    fighter.tickGlow() // 氣場「全亮幾幀」從發動算起，停頓期間也要走
     if (rf.frame === fighter.rush.animStartFrame) fighter.startRushAnim()
     if (rf.frame >= fighter.rush.animStartFrame) fighter.mixer.update(1 / 60)
   }
@@ -576,6 +589,42 @@ export class Combat {
   }
 
   /**
+   * 相殺：雙方的攻擊判定（紅色判定）互相碰到 → 兩招這一段都作廢（registerHit，之後這一段不會再打中），
+   * 雙方都吃對方這一招的防禦硬直與擊退（見 clashRules），不扣血、不動量條；頓幀 × hitstopRate、雙方一起震一下
+   * 絕招、抓技、霸體、無敵、吸附 / 抓取中都不算（照原本的命中規則）
+   */
+  _checkClash() {
+    const { p1, p2 } = this.fighters
+    const rules = this.clashRules
+    if (!rules.enabled || !p1 || !p2 || this.lock) return
+    const pair = [p1, p2]
+    const moves = pair.map(f => f.getCurrentMove())
+    if (moves.some(m => !m || m.isSuper || m.grab)) return
+    if (pair.some(f => f.hasArmor || f.isInvincible || f.isDying)) return
+    const point = p1.getHitClashPoint(p2)
+    if (!point) return
+
+    // 先記下雙方這一下的數據（被彈開後狀態就變了）
+    const hitMoves = [this._getHitMove(p1, p2), this._getHitMove(p2, p1)]
+    pair.forEach(f => f.registerHit())
+    pair.forEach((f, i) => {
+      const other = pair[1 - i]
+      const move = hitMoves[1 - i] // 被對方這一招彈開
+      const recoil = {
+        blockStun: Math.round((move.blockStun ?? f.blockStun) * rules.stunRate),
+        knockback: (move.knockback || f.blockPush) * rules.knockRate,
+      }
+      this.space.prepareTarget(f, other)
+      this.space.run(f, () => f.takeBlock(this.space.localX(f, other), recoil), false)
+    })
+    this.hitEffect.spawn(point, { type: 'heavy', dir: Math.sign(this.space.forward(p1).x) || 1 })
+    this.sound.play('block')
+    const hitstop = Math.max(...hitMoves.map(m => m.hitstop ?? this.hitstopFrames))
+    this.hitstop = Math.round(hitstop * rules.hitstopRate)
+    this.hooks.onHit?.(p1, p2, { move: hitMoves[0], isLaunch: false, isBlock: true, isClash: true, hitstop: this.hitstop })
+  }
+
+  /**
    * 攻擊方的攻擊判定碰到對手受擊框就算命中；每段只算一下，launch 招式最後一段把對手打飛
    * 吸附中（lock 招式命中後）：之後每一段進入判定幀就必定命中，不看判定框
    * 抓取中（grab）：仍照判定球判斷，打中才擊飛；沒打中就抓到招式結束才放開
@@ -588,6 +637,7 @@ export class Combat {
 
       const move = this._getHitMove(attacker, target)
       const stopRate = target.getCurrentMove()?.hitstopTaken ?? 1 // 對手出動力衝擊中：頓幀變長（受擊後狀態就變了，先記下來）
+      const isDiCounter = attacker.currentMove === 'DI' && target.getCurrentMove() && target.currentMove === 'DI' // 反 DI：傷害加倍（見 diCounterRate）
       // 打擊特效：命中點、往被打的方向噴
       const hitPoint = attacker.getHitPoint(target)
       const fwd = this.space.forward(attacker)
@@ -633,7 +683,7 @@ export class Combat {
       this.space.run(target, () => target.takeHit(this.space.localX(target, attacker), move, isLaunch, isForceStand), false)
       attacker.onHitConfirm() // 衝刺取消、收招縮短、下一拳鏡像：防禦住的不算
       if (isAirHit) target.hangInAir(this.airHitHangFrames) // 停在空中 airHitHangFrames 幀（往上的速度也歸 0），之後正常下墜
-      this._applyGauges(attacker, target, false)
+      this._applyGauges(attacker, target, false, isDiCounter ? this.gaugeRules.diCounterRate : 1)
       if (!isLaunch) this.space.cornerPush(attacker, target, move) // 對手背貼牆退不了：攻擊方往後退（含飛走中被追打）
       this.sound.play(move.isSuper ? 'superHit' : 'hit') // 受擊確認：受擊硬直第一幀
       this.hitstop = hitstop
@@ -657,10 +707,10 @@ export class Combat {
       this.hooks.onCombo?.(slot, this.combos[slot])
     })
 
-    // 對手恢復自由 = 連段結束（連段中扣的血也不再畫紅色）
+    // 對手恢復自由、或倒地變成無敵（起身 / 死亡動畫，追打不到了）= 連段結束（連段中扣的血也不再畫紅色）
     Object.keys(this.combos).forEach(slot => {
       const opponent = this._getOpponent(this.fighters[slot])
-      if (this.combos[slot] && opponent.canAct) {
+      if (this.combos[slot] && (opponent.canAct || opponent.getFrameType() === 'down')) {
         this.combos[slot] = 0
         this.comboHp[this._getSlot(opponent)] = null
         this.hooks.onCombo?.(slot, 0)
@@ -737,8 +787,9 @@ export class Combat {
    * 普通拳擊中扣 damage[招式] 血（招式有 damageAs 就照那一招：空中重攻擊、TC 跟著重攻擊）；DG / SG 照 hit / block 增減
    * 不在 damage 表裡的招式不影響血量與量條；SA 只有擊中時扣血（見 _getSuperHitDamage）；被擊中一律先結算虛血
    * 擊中的傷害乘上連段補正（comboStats.scale），打完再乘上這招的 scaling
+   * @param {number} damageRate 這一下的額外傷害倍率（反 DI = diCounterRate）
    */
-  _applyGauges(attacker, target, isBlock) {
+  _applyGauges(attacker, target, isBlock, damageRate = 1) {
     const self = this.gauges[this._getSlot(attacker)]
     const opp = this.gauges[this._getSlot(target)]
     const stat = this.comboStats[this._getSlot(attacker)]
@@ -746,9 +797,11 @@ export class Combat {
     const rules = this.gaugeRules
     const hitFor = (damage, scaling = 1, minScale = 0) => {
       // damageRate：攻擊方的傷害倍率（Fighter 沒設定 = 1）
-      const dealt = Math.round(damage * Math.max(minScale, stat.scale) * (attacker.damageRate ?? 1))
+      const base = damage * damageRate * (attacker.damageRate ?? 1) // 補正前（反 DI、角色傷害倍率算在基礎裡）
+      const dealt = Math.round(base * Math.max(minScale, stat.scale))
       opp.takeHit(dealt)
       stat.last = dealt
+      stat.lastBase = Math.round(base)
       stat.damage += dealt
       stat.scale = Math.max(rules.minScaling, stat.scale * scaling)
     }
@@ -772,7 +825,8 @@ export class Combat {
       opp.addSg(g.oppSg ?? 0)
     }
     // 防禦成功：防禦方的 DG 停止回復 blockDgDelay 幀
-    if (isBlock) opp.pauseDgRegen(opp.blockDgDelay)
+    // 虛格中防禦：虛格 DG 照常回復（只有 SA 會讓虛格 DG 停，見 _superDgBreak）
+    if (isBlock && !opp.isBurnout) opp.pauseDgRegen(opp.blockDgDelay)
     // SA 削 DG：不管打中或被防禦，每一下削掉總量的平均份（扣到 0 以下的部分照防禦溢出換成虛血）
     if (!move?.isSuper) return
     const isFirst = attacker.isFirstHit()
@@ -792,7 +846,8 @@ export class Combat {
     const amount = this._splitEven(bars * opp.barSize, Math.min(count - 1, attacker.getHitIndex()), count)
     if (!amount) return
     opp.addDg(-amount, opp.superOverdrawHpRate) // 削到透支：另扣 WL 的 superOverdrawHpRate 成血量（一般是 overdrawHpRate）
-    opp.pauseDgRegen(rules.superDgDelay)
+    // 虛格中（含這一下削進虛格；那時 dgEmptyDelay 較長會保留）：虛格 DG 停 burnoutSuperDgDelay 幀
+    opp.pauseDgRegen(opp.isBurnout ? opp.burnoutSuperDgDelay : rules.superDgDelay)
   }
 
   /**
@@ -973,7 +1028,16 @@ export class LineSpace {
     return other.x
   }
 
-  prepareTarget() {}
+  /**
+   * 被打 / 被抓 / 防禦：轉向攻擊方（例如對手揮空時跳過去從背後打，收招中的人原本不會轉身）
+   * 穿越招式（dashThrough，例如閃身步）不轉：每一下的面向、反向打飛（launch.reverse）是照不轉身調的
+   */
+  prepareTarget(target, attacker) {
+    if (attacker.getCurrentMove()?.dashThrough) return
+    if (!target.faceTo(attacker, true)) return
+    target.model.updateMatrixWorld(true)
+    target.updateBoxes()
+  }
 
   aimAt() {}
 

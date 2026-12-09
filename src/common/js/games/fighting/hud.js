@@ -64,7 +64,7 @@ export class Hud {
     const comboDebugEl = document.querySelector(this.comboDebug)
     this.comboDebugEls = Object.fromEntries(['p1', 'p2'].map(slot => {
       const col = comboDebugEl?.querySelector(`._col.is_${slot}`)
-      return [slot, { damage: col?.querySelector('.js-combo-damage'), scale: col?.querySelector('.js-combo-scale') }]
+      return [slot, { damage: col?.querySelector('.js-combo-damage'), scale: col?.querySelector('.js-combo-scale'), last: col?.querySelector('.js-combo-last') }]
     }))
     this.gameSpeedEl = comboDebugEl?.querySelector(this.gameSpeed)
     this.projected = new THREE.Vector3()
@@ -141,16 +141,19 @@ export class Hud {
       if (!g) return
       const startHp = comboHp[slot]
       els.hp.style.setProperty('--hp', g.hp / g.maxHp)
+      // 連段結束（不在連段中）：紅色往剩下的血量那邊縮掉（CSS transition）；連段中被打時直接變長，不播動畫
+      els.hp.classList.toggle('is_dmgClear', startHp == null)
       els.hp.style.setProperty('--dmg', startHp == null ? 0 : Math.max(0, startHp - g.hp) / g.maxHp) // 這次連段扣掉的血
       els.hp.style.setProperty('--wl', Math.min(g.wl, g.hp) / g.maxHp) // 虛血最多畫到剩下的血量
       this._fitCells(els.dg, els.dgCells, g.dgMaxBars)
-      this._setCells(els.dgCells, g.dg, g.barSize)
+      this._setCells(els.dgCells, g.usableDg, g.barSize)
+      els.dg.classList.toggle('is_burnout', g.isBurnout) // 虛格 DG：格子換成虛格的樣子
       this._setSuper(els, g)
       this._setAttr(els.hp, 'aria-valuemax', g.maxHp)
       this._setAttr(els.dg, 'aria-valuemax', g.dgMaxPoints)
       this._setAttr(els.sg, 'aria-valuemax', g.maxPoints)
       this._setAttr(els.hp, 'aria-valuenow', Math.round(g.hp))
-      this._setAttr(els.dg, 'aria-valuenow', Math.round(g.dg))
+      this._setAttr(els.dg, 'aria-valuenow', Math.round(g.usableDg))
       this._setAttr(els.sg, 'aria-valuenow', Math.round(g.sg))
     })
   }
@@ -176,6 +179,7 @@ export class Hud {
       if (!stat || !els.damage) return
       this._setText(els.damage, stat.damage)
       this._setText(els.scale, `${Math.round(stat.scale * 100)}%`)
+      if (els.last) this._setText(els.last, `${stat.last} (${stat.lastBase})`) // 上一擊：補正後（基礎）
     })
   }
 
@@ -183,7 +187,9 @@ export class Hud {
   updateGameSpeed(timeScale, isPaused) {
     const el = this.gameSpeedEl
     if (!el) return
-    this._setText(el, isPaused ? '暫停' : `遊戲速度 ${+timeScale.toFixed(2)}x`)
+    // 暫停中也照樣顯示遊戲速度（暫停時一樣可以調）
+    const speed = `遊戲速度 ${+timeScale.toFixed(2)}x`
+    this._setText(el, isPaused ? `暫停 · ${speed}` : speed)
     el.classList.toggle('is_paused', isPaused)
   }
 

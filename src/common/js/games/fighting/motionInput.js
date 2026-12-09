@@ -1,8 +1,9 @@
 /**
  * MotionInput：一個玩家的方向鍵指令（下 → 前、下 → 後），配合攻擊鍵出招
  * - update：方向鍵每次按下 / 放開都記錄現在的方向狀態（{ x: -1 / 0 / 1, down }）
- * - read：按攻擊鍵的瞬間往回找「先有下、之後有左 / 右」，找到就回傳是前還是後
- *   斜下（下 + 前一起按著）也算：下 → 斜下前、斜下前 → 前、下 → 前都可以；只有同時按下斜下、沒有先後的不算
+ * - read：按攻擊鍵的瞬間往回找「正下 → 斜下 → 左 / 右」三步，依序都有才算，回傳是前還是後
+ *   ↓ ↘ →（↓ ↙ ←）都要按到：只按 ↓ →、從斜下開始（↘ →）、停在斜下（↓ ↘）都不算
+ *   三步不用連在一起（中間多按到別的方向沒關係），但要在時間內：最後的左 / 右放開後 buttonTime、正下結束後 motionTime 內按攻擊鍵
  */
 export class MotionInput {
   constructor(options) {
@@ -47,12 +48,14 @@ export class MotionInput {
     for (let j = this.log.length - 1; j > 0; j--) {
       if (endOf(j) < now - this.buttonTime) return null
       const side = this.log[j]
-      if (!side.x) continue
+      if (!side.x || side.down) continue // 最後一步：左 / 右（沒有下）
+      // 往回找同一邊的斜下，再往回找正下
+      let step = 'diagonal'
       for (let i = j - 1; i >= 0; i--) {
         if (endOf(i) < now - this.motionTime) break
-        const down = this.log[i]
-        // 有先後：先的那筆沒有這個方向（下 → 前），或後的那筆已經沒有下（斜下 → 前）
-        if (down.down && (down.x !== side.x || !side.down)) return side.x === facingSign ? 'forward' : 'back'
+        const e = this.log[i]
+        if (step === 'diagonal' && e.down && e.x === side.x) step = 'down'
+        else if (step === 'down' && e.down && !e.x) return side.x === facingSign ? 'forward' : 'back'
       }
     }
     return null
