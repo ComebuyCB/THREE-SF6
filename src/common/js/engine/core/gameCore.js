@@ -31,6 +31,8 @@ import { CameraDrag } from '../camera/cameraDrag.js'
  *   getShadowFocus() → Vector3：影子範圍的中心（例如鏡頭跟隨的人）；沒給 = 原點
  *   onSceneModel(model, entry)、onPropsChange(props)：場景模型 / 物件換好時
  *   onLoadStart(name, model)、onProgress(event, name, model)、onLoadEnd(name)：場景模型載入進度（model = 模型網址）
+ *
+ * 畫質（setQuality，qualities 的預設）：maxPixelRatio = 畫面解析度倍率上限（螢幕 DPI 高時最吃效能）、shadowMapSize = 影子貼圖解析度
  */
 export class GameCore {
   constructor(options) {
@@ -44,8 +46,13 @@ export class GameCore {
       scenes: {}, // 場景設定（見 Environment）
       view: { fov: 45, near: 0.1, far: 100, position: [0, 1.4, 4.5], target: [0, 1, 0] }, // 鏡頭的視角與一開始的位置、注視點
       // 基本燈光：環境光、主光（會投影；陰影範圍 shadowHalfWidth × shadowHalfHeight 公尺）
-      lights: { hemi: 2, dir: 2.5, dirPosition: [3, 6, 4], shadowMapSize: 2048, shadowHalfWidth: 9.5, shadowHalfHeight: 4 },
+      lights: { hemi: 2, dir: 2.5, dirPosition: [3, 6, 4], shadowHalfWidth: 9.5, shadowHalfHeight: 4 },
       cameraShake: { duration: 0.3, frequency: 30 },
+      // 畫質：低 = 用比畫面小的解析度畫再放大（有點糊，但像素少很多）、影子貼圖小一點；高 = 照螢幕 DPI（最多 2 倍）
+      // lamps = 場景模型裡的燈（火盆、燈籠）開不開
+      qualities: { low: { maxPixelRatio: 0.75, shadowMapSize: 1024, lamps: false }, high: { maxPixelRatio: 2, shadowMapSize: 2048, lamps: true } },
+      quality: 'high',
+      lampLevel: { day: 0.5, night: 1.6 }, // 場景模型裡的燈的亮度倍率：白天看不太出來、晚上亮（跟著天色漸變）
       hooks: {
         onUpdate: null,
         onBeforeRender: null,
@@ -79,6 +86,7 @@ export class GameCore {
     this.container = typeof this.el === 'string' ? document.querySelector(this.el) : this.el
 
     // 4. setup runtime state
+    if (!this.qualities[this.quality]) this.quality = 'high' // 存的畫質不認得（例如舊版設定）：用高畫質
     this.clock = new THREE.Clock()
     this.isRunning = false
     this.dim = 1 // 整體亮度倍率（例如演出變暗）
@@ -114,6 +122,37 @@ export class GameCore {
     this._loop()
   }
 
+  /** 畫質（qualities 的 key，例如 'low' / 'high'）：解析度倍率、影子貼圖大小 */
+  setQuality(quality) {
+    const preset = this.qualities[quality]
+    if (!preset) return
+    this.quality = quality
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, preset.maxPixelRatio))
+    const { shadow } = this.lights.dirLight
+    if (shadow.mapSize.x !== preset.shadowMapSize) {
+      shadow.mapSize.set(preset.shadowMapSize, preset.shadowMapSize)
+      shadow.map?.dispose() // 貼圖大小變了要重建（下一次渲染時自動建立）
+      shadow.map = null
+    }
+    this.environment.setLampsEnabled(preset.lamps)
+    this.resize()
+  }
+
+  /**
+   * 瀏覽器實際用來畫圖的顯示卡名稱（拿不到 = ''）
+   * 名稱有 SwiftShader / llvmpipe / Basic Render 之類 = 沒用到顯示卡（瀏覽器的硬體加速關掉了），會非常頓
+   */
+  get gpuName() {
+    const gl = this.renderer.getContext()
+    const info = gl.getExtension('WEBGL_debug_renderer_info')
+    return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '')
+  }
+
+  /** 是否沒用到顯示卡（軟體繪圖） */
+  get isSoftwareGpu() {
+    return /swiftshader|llvmpipe|software|basic render/i.test(this.gpuName)
+  }
+
   /** 整體亮度（1 = 正常）：環境光、主光、天空一起調整 */
   setDim(dim) {
     this.dim = dim
@@ -136,8 +175,9 @@ export class GameCore {
   // internal
 
   _setupRenderer() {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true })
-    this.renderer.setPixelRatio(window.devicePixelRatio)
+    // high-performance：有內顯 + 獨顯的筆電優先用獨顯
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.qualities[this.quality].maxPixelRatio))
     this.renderer.setSize(window.innerWidth, window.innerHeight)
     this.renderer.shadowMap.enabled = true
     this.container.appendChild(this.renderer.domElement)
@@ -169,9 +209,11 @@ export class GameCore {
       onProgress: (e, name, model) => h.onProgress?.(e, name, model),
       onLoadEnd: name => h.onLoadEnd?.(name),
     })
+    this.environment.setLampsEnabled(this.qualities[this.quality].lamps) // 場景模型裡的燈：低畫質不開
 
     // 基本燈光
-    const { hemi, dir, dirPosition, shadowMapSize, shadowHalfWidth, shadowHalfHeight } = this.lights
+    const { hemi, dir, dirPosition, shadowHalfWidth, shadowHalfHeight } = this.lights
+    const { shadowMapSize } = this.qualities[this.quality] // 影子貼圖大小跟著畫質
     const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, hemi)
     const dirLight = new THREE.DirectionalLight(0xffffff, dir)
     dirLight.position.fromArray(dirPosition)
@@ -230,6 +272,7 @@ export class GameCore {
     if (!h.isCameraLocked?.()) this.controls.update()
     this.sky.update(realDelta, this.camera)
     this.atmosphere.update(gameDelta, this.camera)
+    this.environment.setLampLevel(THREE.MathUtils.lerp(this.lampLevel.night, this.lampLevel.day, this.atmosphere.daylight))
     h.onBeforeRender?.(realDelta)
 
     // 只影響這個畫面的鏡頭調整：拖曳角度 → 避開物體 → 晃動；渲染後反過來還原

@@ -77,6 +77,7 @@ export class FreeMode {
       // AI 轉向：每秒最多轉 speed 弧度（約 570 度，轉身 180 度約 0.3 秒），面向跟要走 / 對手的方向差超過 moveAngle 度時先原地轉、不移動也不出招
       aiTurn: { speed: 10, moveAngle: 30 },
       radius: 0.3, // 人物擋牆半徑（公尺）
+      pushGap: 0.75, // 兩人中心最近幾公尺（推擠、吸附、穿越後停下）：比格鬥模式（main.js 的 LineSpace pushGap）寬一點，靠近時不會貼在一起穿模
       rayHeights: [0.4, 1.2], // 擋牆射線的高度（公尺）：膝蓋、胸口
       groundRay: { from: 3, length: 6 }, // 場景邊緣偵測：從腳底上方多高（公尺）往下找地面、找多遠
       // 地面高度：stepUp = 走路能直接踩上去的高度差（從腳底上方這麼高往下找地板），stepDown = 往下超過這個高度差就落下，
@@ -106,7 +107,7 @@ export class FreeMode {
       //   deathRise = 倒地不起（死亡動畫）的最後 frames 幀，視角平滑往上抬 deg 度（疊在當下的視角上，停在最後一幀時維持）
       //   stableEye = 防晃：鏡頭水平位置固定在人物中心（不跟頭骨左右晃），高度跟頭骨但平滑 eyeSmooth 秒（跑步、出拳的上下晃動被濾掉，蹲下、倒地還是會跟）
       //     false = 鏡頭直接黏在頭骨上（會跟著動畫晃）
-      firstPerson: { transition: 0.4, headHideLead: 0.05, deathRise: { frames: 50, deg: 25 }, eyeUp: 0.08, eyeForward: 0.25, eyeRate: 0.93, maxPitch: 1.3, startPitch: -10, back: 0.5, side: 0.7, stableEye: true, eyeSmooth: 0.25 },
+      firstPerson: { transition: 0.4, headHideLead: 0.05, deathRise: { frames: 50, deg: 25 }, eyeUp: 0.08, eyeForward: 0.25, eyeRate: 0.93, maxPitch: 1.3, startPitch: -10, back: 0.5, side: 0.7, stableEye: true, eyeSmooth: 0.25, radius: 0.4, wallGap: 0.15, near: 0.05, opponentGap: 0.38 },
       fps: 60, // 格鬥邏輯的幀率（同 fighter.js）
       overheadRate: 0.8, // 高度差超過身高的這個比例就不推擠（越過頭頂）
       dashStyle: { anim: 'fastRun', speedRate: 2 }, // 自由模式的衝刺：動作、位移倍率（相對格鬥模式）
@@ -167,6 +168,7 @@ export class FreeMode {
     this.isFirstPerson = false // C：第一人稱
     // 第一人稱的視角（yaw 同人物 rotation.y、pitch 往上為正）；distance / height = 切回第三人稱時鏡頭的距離與仰角（sin）
     this.fp = { yaw: 0, pitch: 0, distance: 3, height: 0.6 }
+    this.baseNear = this.camera.near // 平常鏡頭的近裁切距離（第一人稱時改成 firstPerson.near）
     // 第一 / 第三人稱切換中：{ isIn（往第一人稱）, t（0 ~ 1）, fromPos, fromTarget（開始時的鏡頭）, offset（回第三人稱時的目標鏡頭位置，相對注視點）}
     this.fpBlend = null
     this.interpolated = [] // 這個畫面做了補間的人（渲染後還原）
@@ -286,6 +288,9 @@ export class FreeMode {
     this.offsetBlend = null
     this.followBlend = null
     this.controls.enableZoom = !this.isFirstPerson
+    // 第一人稱：鏡頭的近裁切距離縮小，貼著牆時畫面邊角才不會切進牆裡
+    this.camera.near = this.isFirstPerson ? this.firstPerson.near : this.baseNear
+    this.camera.updateProjectionMatrix()
     // 從目前畫面上的鏡頭開始平滑移過去（切換到一半又按 C 也從當下的位置接著移）
     const from = { fromPos: this.camera.position.clone(), fromTarget: this.controls.target.clone() }
     if (this.isFirstPerson) {
@@ -476,6 +481,7 @@ export class FreeMode {
     const raws = {}
     const before = {} // 自由移動前的位置：算這個畫面的水平速度（走出平台邊緣時延續）
     Object.entries(this.fighters).forEach(([slot, fighter]) => {
+      this._setTerrainRadius(slot)
       if (this.combat.isFrozenOther(fighter)) return // 對手放絕招的凍結期間：完全不動
       const st = this.states[slot]
       if (!fighter.isAirborne) st.fallSpeed = null // 落地了：走出邊緣的落下結束
@@ -501,6 +507,7 @@ export class FreeMode {
       // 自由移動的水平速度（公尺 / 秒）；格鬥邏輯控制中不算（那時的水平速度在 vx 裡）
       st.moveVel = !st.isEngine && delta > 0 ? fighter.model.position.clone().sub(before[slot]).setY(0).divideScalar(delta) : null
     })
+    this._setTerrainRadius(null)
 
     // 格鬥邏輯：固定每秒 fps 幀
     const step = 1 / this.fps
@@ -528,9 +535,11 @@ export class FreeMode {
     Object.entries(this.fighters).forEach(([slot, f]) => this._followGround(f, false, this.states[slot]))
     // 卡進模型就推出來（還是卡著就放回安全位置）；邏輯幀之後的這些移動同步到補間記錄，渲染後才不會被蓋回去
     Object.entries(this.fighters).forEach(([slot, f]) => {
+      this._setTerrainRadius(slot)
       if (!this.states[slot].hide) this._unstick(f, this.states[slot], delta) // 躲櫃子時位置由走位控制（人在櫃子裡）
       f.syncCapturedPosition()
     })
+    this._setTerrainRadius(null)
 
     this._recoverIdle(delta)
 
@@ -634,6 +643,8 @@ export class FreeMode {
     const pos = eye ?? fighter.model.position.clone().setY(fighter.model.position.y + fighter.characterHeight * eyeRate)
     if (this.firstPerson.stableEye) this._stabilizeEye(fighter, pos)
     pos.addScaledVector(this._getYawDir(), eyeForward)
+    this._keepEyeOffWall(fighter, pos)
+    this._keepEyeOffOpponent(fighter, pos)
     const pitch = fp.pitch + this._getDeathRise(fighter) // 倒地不起的最後幾幀視角往上抬
     const look = new THREE.Vector3(Math.sin(fp.yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(fp.yaw) * Math.cos(pitch))
     const target = pos.clone().add(look)
@@ -654,6 +665,48 @@ export class FreeMode {
     }
     fighter.setHeadHidden(true)
     this.hiddenHead = fighter
+  }
+
+  /**
+   * 第一人稱的眼睛不要貼進牆裡：從身體中心（眼睛高度）往眼睛的方向發射線，
+   * 眼睛跟牆之間至少留 wallGap 公尺，不夠就把眼睛往身體收回（直接改 pos）
+   */
+  _keepEyeOffWall(fighter, pos) {
+    const from = fighter.model.position.clone().setY(pos.y)
+    const offset = pos.clone().sub(from)
+    const length = offset.length()
+    if (length < 1e-4) return
+    const { wallGap } = this.firstPerson
+    const hit = this.terrain.castRay(from, offset.divideScalar(length), length + wallGap)
+    if (!hit) return
+    pos.copy(from).addScaledVector(offset, Math.max(0, hit.distance - wallGap))
+  }
+
+  /**
+   * 第一人稱的眼睛不要進到對手的身體裡：眼睛離對手中心（水平）至少 opponentGap 公尺，
+   * 不夠就沿著「身體中心 → 眼睛」往回收（最多收到身體中心；直接改 pos）
+   */
+  _keepEyeOffOpponent(fighter, pos) {
+    const { opponentGap } = this.firstPerson
+    const from = fighter.model.position.clone().setY(pos.y)
+    const offset = pos.clone().sub(from)
+    Object.values(this.fighters).forEach(other => {
+      if (other === fighter || other.isDying) return
+      const o = other.model.position
+      if (Math.abs(o.y - fighter.model.position.y) > fighter.characterHeight * this.overheadRate) return // 高度差很大（跳過頭頂）
+      // 眼睛 = from + offset × t：找最大的 t（0 ~ 1）讓水平距離 ≥ opponentGap
+      const dx = from.x - o.x
+      const dz = from.z - o.z
+      const a = offset.x * offset.x + offset.z * offset.z
+      if (a < 1e-8) return
+      const b = 2 * (dx * offset.x + dz * offset.z)
+      const c = dx * dx + dz * dz - opponentGap * opponentGap
+      if (a + b + c >= 0) return // t = 1（原本的眼睛）已經夠遠
+      const disc = b * b - 4 * a * c
+      const t = disc < 0 ? 0 : Math.max(0, (-b - Math.sqrt(disc)) / (2 * a))
+      offset.multiplyScalar(Math.min(1, t))
+    })
+    pos.copy(from).add(offset)
   }
 
   /**
@@ -1021,6 +1074,11 @@ export class FreeMode {
   }
 
   /** 這個人是第一人稱操作中（鏡頭跟著他、第一人稱打開） */
+  /** 擋牆半徑：第一人稱跟隨的人大一點（鏡頭在眼睛前面，貼牆時才不會穿進牆裡）；slot = null 回到一般的 */
+  _setTerrainRadius(slot) {
+    this.terrain.radius = slot && this._isFirstPersonSlot(slot) ? this.firstPerson.radius : this.radius
+  }
+
   _isFirstPersonSlot(slot) {
     return this.isFirstPerson && slot === this.followSlot
   }
@@ -1503,6 +1561,11 @@ class PlaneSpace {
     this._push(fighter, opp, 1)
   }
 
+  /** 兩人中心最近的距離（推擠、吸附、穿越後停下的位置都用它）：自由模式的 pushGap */
+  getPushGap() {
+    return this.fm.pushGap
+  }
+
   /** 推擠：推擠框（圓）重疊時各退一半；對手放絕招凍結中由放招的人全退；穿越中、吸附中、越過頭頂不推 */
   resolvePush([a, b]) {
     if (!a || !b || this.fm.combat.lock) return
@@ -1550,7 +1613,7 @@ class PlaneSpace {
     if (Math.abs(a.model.position.y - b.model.position.y) > a.characterHeight * this.fm.overheadRate) return // 世界高度差（含地面高低）
     const delta = b.model.position.clone().sub(a.model.position).setY(0)
     const dist = delta.length()
-    const min = a.pushHalfWidth + b.pushHalfWidth
+    const min = this.getPushGap(a, b)
     if (dist >= min) return
     const normal = dist > 1e-4 ? delta.divideScalar(dist) : this.fm._getFacingDir(a)
     const overlap = min - dist

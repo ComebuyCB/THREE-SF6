@@ -71,6 +71,7 @@ export class Atmosphere {
     this.sunDir = new THREE.Vector3()
     this.moonDir = new THREE.Vector3()
     this.isIndoor = false
+    this.daylight = 1 // 白天程度 0（夜）~ 1（白天）：跟天色一起漸變（apply 時更新）
     this.lightDir = new THREE.Vector3(0, 1, 0) // 主光從哪個方向照過來（單位向量）
 
     // 5. init
@@ -145,6 +146,7 @@ export class Atmosphere {
     const day = THREE.MathUtils.smoothstep(e, -0.15, 0.25) // 0 = 夜、1 = 白天
     const dusk = Math.exp(-((e / 0.15) ** 2)) // 日出日落時最大
     const night = 1 - day
+    this.daylight = day // 給外部用（例如背景音樂依早晚交叉淡入淡出）
 
     // 天空顏色：夜 → 白天，日出日落地平線偏橘；陰天往灰色靠、雨天再更暗
     const zenith = _c1.copy(COLORS.nightZenith).lerp(COLORS.dayZenith, day).lerp(COLORS.duskZenith, dusk * 0.35)

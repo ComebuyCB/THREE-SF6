@@ -23,7 +23,7 @@ body { overflow: hidden; background: #1b1d22; color: #fff; font-family: var(--fo
 .index_loading { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; background: #000; transition: opacity .3s ease; }
 .index_loading.is_hide { opacity: 0; pointer-events: none; }
 .index_loading-box { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 0 20px; text-align: center; }
-.index_loading-title { margin: 0 0 12px; color: #ffd23f; font-size: clamp(32px, 6vw, 64px); font-weight: 600; font-style: italic; letter-spacing: .06em; text-shadow: 0 3px 0 #b3361f, 0 0 20px rgba(255, 120, 40, .5); }
+.index_loading-title { margin: 0 0 12px; color: #ffd23f; font-size: clamp(24px, 4vw, 44px); font-weight: 600; font-style: italic; letter-spacing: .06em; text-shadow: 0 3px 0 #b3361f, 0 0 20px rgba(255, 120, 40, .5); }
 .index_loading-text { margin: 0; font-size: 20px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .index_loading-task { min-height: 1.5em; margin: 0; font-size: 13px; color: rgba(255, 255, 255, .65); }
 .index_loading-start { display: none; margin: 0; font-size: 20px; font-weight: 500; animation: index_loadingBlink 1.2s ease-in-out infinite; }
@@ -248,6 +248,30 @@ body.is_freeMode [data-mode="fight"] { display: none; }
 .index_menu-btn:focus-visible { background: #ffd23f; outline: 0; }
 .index_menu-btn.is_active { opacity: 1; background: #ffe680; outline: 2px solid #fff; outline-offset: 2px; scale: 1.04; }
 .index_menu-hint { margin: 0; font-size: 13px; color: rgba(255, 255, 255, .6); }
+
+/*
+ * 設定（主選單 → 設定，settingsMenu.js）：一列一個設定（標籤 | 控制項 | 數值），選中的那列亮起（is_active）
+ * 音量滑桿的填色由 JS 寫入 --fill（0% ~ 100%）
+ */
+.index_settings { display: flex; flex-direction: column; gap: 10px; width: min(100%, 420px); }
+.index_settings-row { display: grid; grid-template-columns: 64px 1fr 48px; align-items: center; gap: 14px; padding: 10px 16px; background: rgba(255, 255, 255, .06); border: 1px solid transparent; border-radius: 10px; transition: background .1s, border-color .1s; }
+.index_settings-row.is_active { background: rgba(255, 210, 63, .14); border-color: rgba(255, 210, 63, .7); }
+.index_settings-row > ._label { font-size: 16px; font-weight: 600; }
+.index_settings-row > ._value { font-size: 14px; text-align: right; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, .75); }
+.index_settings-row > ._options { display: flex; grid-column: 2 / 4; gap: 8px; }
+.index_settings-row > ._options > ._option { flex: 1; padding: 6px 0; background: transparent; border: 1px solid rgba(255, 255, 255, .35); border-radius: 999px; color: rgba(255, 255, 255, .75); font: 700 15px var(--font-base); cursor: pointer; }
+.index_settings-row > ._options > ._option.is_active { background: #ffd23f; border-color: #ffd23f; color: #1b1d22; }
+.index_settings-row > ._options > ._option:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.index_settings-row > ._toggle { grid-column: 2 / 4; padding: 6px 0; background: transparent; border: 1px solid #ffd23f; border-radius: 999px; color: #ffd23f; font: 700 15px var(--font-base); cursor: pointer; }
+.index_settings-row > ._toggle:hover,
+.index_settings-row > ._toggle:focus-visible { background: #ffd23f; color: #1b1d22; outline: 0; }
+.index_settings-row > ._range { --fill: 0%; width: 100%; height: 6px; margin: 0; background: linear-gradient(90deg, #ffd23f var(--fill), rgba(255, 255, 255, .2) var(--fill)); border-radius: 999px; outline: 0; cursor: pointer; appearance: none; }
+.index_settings-row > ._range::-webkit-slider-thumb { width: 16px; height: 16px; background: #fff; border-radius: 50%; box-shadow: 0 1px 4px rgba(0, 0, 0, .6); appearance: none; }
+.index_settings-row > ._range::-moz-range-thumb { width: 16px; height: 16px; background: #fff; border: 0; border-radius: 50%; box-shadow: 0 1px 4px rgba(0, 0, 0, .6); }
+.index_settings-row > ._range:focus-visible::-webkit-slider-thumb { outline: 2px solid #ffd23f; outline-offset: 2px; }
+.index_settings-note { margin: 0; padding: 0 4px; font-size: 12px; line-height: 1.6; color: rgba(255, 255, 255, .5); white-space: pre-line; word-break: break-word; }
+.index_settings-note.is_warn { color: #ff9a7a; }
+.index_settings > .index_menu-btn { margin-top: 4px; }
 
 /* 招式表（主選單 → 招式表，moveList.js）：不捲動，分頁顯示（招式按鍵 / 普通攻擊・動力系統 / 連擊 / 超必殺） */
 .index_moves { --gold: #ffd23f; --edge: rgba(255, 210, 63, .35); gap: 10px; background: radial-gradient(ellipse at top, rgba(70, 40, 110, .75), rgba(0, 0, 0, .88) 70%); }

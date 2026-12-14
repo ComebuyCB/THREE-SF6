@@ -23,7 +23,8 @@ const SYNTHS = {
 /**
  * Sound：音效播放（Web Audio，延遲比 <audio> 低，同一個音效可以重疊播放）
  * 瀏覽器規定要使用者操作過才能出聲，第一次按鍵 / 點擊時自動解鎖
- * files 每個音效給網址，或 { url, volume } 個別調整音量（再乘上總音量）
+ * files 每個音效給網址，或 { url, volume, bus } 個別調整音量（再乘上分類音量、總音量）
+ * 分類（bus）：'music' 環境音（背景音樂、雨聲）、'sfx' 音效（沒給 = sfx），各自的音量用 setBusVolume 調（例如設定選單）
  * 循環播放（環境聲、天氣聲，setLoop）：音量平滑變過去（淡入淡出），降到 0 後停止；stopAll / stopGroup 不會停掉它
  * 分頁切到背景（看不見，遊戲也停住）：音效直接停掉（不接著播），循環聲先靜音，回來後恢復音量
  */
@@ -32,6 +33,7 @@ export class Sound {
     const def = {
       files: {}, // name → url 或 { url, volume }
       volume: 0.8, // 總音量
+      busVolumes: { music: 1, sfx: 1 }, // 分類音量（0 ~ 1）：環境音、音效
     }
 
     // 1. merge options
@@ -50,6 +52,12 @@ export class Sound {
     this.ctx = new AudioContext({ latencyHint: 'interactive' })
     this.gain = this.ctx.createGain()
     this.gain.connect(this.ctx.destination)
+    this.busGains = {} // 分類 → GainNode（接到總音量）
+    Object.keys(this.busVolumes).forEach(bus => {
+      this.busGains[bus] = this.ctx.createGain()
+      this.busGains[bus].connect(this.gain)
+    })
+    this.fileBuses = {} // name → 分類
     this.synths = SYNTHS // 合成音效的設定（GUI 直接改，下一次播放就生效）
     this.buffers = {} // name → AudioBuffer
     this.volumes = {} // name → 個別音量
@@ -67,9 +75,11 @@ export class Sound {
 
   init() {
     this.setVolume(this.volume)
+    Object.entries(this.busVolumes).forEach(([bus, volume]) => this.setBusVolume(bus, volume))
     Object.entries(this.files).forEach(([name, file]) => {
-      const { url, volume = 1 } = typeof file === 'string' ? { url: file } : file
+      const { url, volume = 1, bus = 'sfx' } = typeof file === 'string' ? { url: file } : file
       this.volumes[name] = volume
+      this.fileBuses[name] = bus
       this._load(name, url)
     })
 
@@ -110,11 +120,11 @@ export class Sound {
     source.buffer = buffer
     const volume = this.volumes[name] ?? 1
     if (volume === 1) {
-      source.connect(this.gain)
+      source.connect(this._getBus(name))
     } else {
       const gain = this.ctx.createGain()
       gain.gain.value = volume
-      source.connect(gain).connect(this.gain)
+      source.connect(gain).connect(this._getBus(name))
     }
     const offset = Math.max(0, from < 0 ? buffer.duration + from : from)
     source.start(this.ctx.currentTime + delay, offset, duration)
@@ -170,7 +180,7 @@ export class Sound {
       source.loop = true
       const gain = this.ctx.createGain()
       gain.gain.value = 0
-      source.connect(gain).connect(this.gain)
+      source.connect(gain).connect(this._getBus(name))
       source.start()
       loop = this.loops[name] = { source, gain, stopTimer: null }
     }
@@ -230,7 +240,7 @@ export class Sound {
         filter.frequency.value = lowpass
         node = node.connect(filter)
       }
-      node.connect(gain).connect(this.gain)
+      node.connect(gain).connect(this.busGains.sfx)
       osc.start(t)
       osc.stop(t + duration + 0.02)
       this.playing.add(osc)
@@ -259,7 +269,19 @@ export class Sound {
     this.gain.gain.value = this.isHidden ? 0 : volume
   }
 
+  /** 分類音量（'music' / 'sfx'，0 ~ 1） */
+  setBusVolume(bus, volume) {
+    if (!this.busGains[bus]) return
+    this.busVolumes[bus] = volume
+    this.busGains[bus].gain.value = volume
+  }
+
   // internal
+
+  /** 這個音效接到哪個分類的音量 */
+  _getBus(name) {
+    return this.busGains[this.fileBuses[name]] ?? this.busGains.sfx
+  }
 
   /** 合成音效用的白噪音（1 秒，建立一次共用） */
   _getNoiseBuffer() {

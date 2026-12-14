@@ -19,6 +19,7 @@ import { floorMaterials } from './floorMaterials.js'
  *   其他欄位（例如打鬥場地寬度）原樣留給使用的人讀（entry）
  *
  * 模型外層 Group 管轉動、位移、大小（setTransform），內層把地面平面轉平；同一個場景模型只載入一次（快取）
+ * 模型裡的燈（GLB 的點光源，例如火盆、燈籠）：亮度 = 模型裡的亮度 × setLampLevel（例如晚上調亮）；setLampsEnabled(false) 全部關掉（低畫質）
  * onModelChange(model, entry)：場景模型換好時呼叫（沒有模型 = null）；載入期間又切到別的場景就不呼叫
  */
 export class Environment {
@@ -61,6 +62,8 @@ export class Environment {
     this.shadowStrength = 1
     // 場景亮度（setLightLevel）：場景模型的材質共用這個 uniform，顏色乘上它（烘焙光影的場景不吃燈光，晚上要靠這個變暗）
     this.lightUniform = { value: 1 }
+    this.lampLevel = 1 // 模型裡的燈的亮度倍率（setLampLevel）
+    this.isLampsOn = true // 模型裡的燈開著（setLampsEnabled）
   }
 
   /** 場景模型的亮度倍率（1 = 原本的顏色）；例如晚上室外調暗，人物不受影響 */
@@ -69,6 +72,19 @@ export class Environment {
   }
 
   // public
+
+  /** 模型裡的燈的亮度倍率（1 = 模型裡的亮度） */
+  setLampLevel(level) {
+    if (this.lampLevel === level) return
+    this.lampLevel = level
+    this._applyLamps()
+  }
+
+  /** 模型裡的燈開關：每多一個燈，畫面上每個像素都要多算一次，低畫質時關掉 */
+  setLampsEnabled(isOn) {
+    this.isLampsOn = isOn
+    this._applyLamps()
+  }
 
   /** 烘焙光影場景上的影子深淺：0 = 沒有、1 = shadowCatcher.opacity（主光越弱越淡） */
   setShadowStrength(strength) {
@@ -202,7 +218,16 @@ export class Environment {
     if (group) {
       scene.add(group)
       this._applyTransform()
+      this._applyLamps()
     }
+  }
+
+  /** 目前場景模型裡的燈：開關、亮度 = 模型裡的亮度 × lampLevel */
+  _applyLamps() {
+    ;(this.model?.userData.lamps ?? []).forEach(light => {
+      light.visible = this.isLampsOn
+      light.intensity = light.userData.baseIntensity * this.lampLevel
+    })
   }
 
   _applyTransform() {
@@ -222,10 +247,18 @@ export class Environment {
     this.onPropsChange?.(this.props)
   }
 
-  /** 模型每個網格：接影子、材質套發光 / onMaterial / 亮度；不吃燈光的加陰影接收層 */
+  /**
+   * 模型每個網格：接影子、材質套發光 / onMaterial / 亮度；不吃燈光的加陰影接收層
+   * @returns {THREE.Light[]} 模型裡的燈（記下原本的亮度 userData.baseIntensity）
+   */
   _prepareMaterials(root, emissive = {}) {
     const unlit = []
+    const lamps = []
     root.traverse(obj => {
+      if (obj.isLight) {
+        obj.userData.baseIntensity = obj.intensity
+        lamps.push(obj)
+      }
       if (!obj.isMesh) return
       obj.receiveShadow = true
       ;[obj.material].flat().forEach(material => {
@@ -238,6 +271,7 @@ export class Environment {
       if (this._isUnlit(obj)) unlit.push(obj)
     })
     unlit.forEach(obj => this._addShadowCatcher(obj)) // traverse 結束後才加，避免走訪到新加的
+    return lamps
   }
 
   /**
@@ -302,7 +336,7 @@ export class Environment {
       // 地板模型跟場景模型一起載；地板載入失敗不影響場景
       const floorLoad = floor ? this._getFloorMaterial(loader, floor) : null
       const gltf = await loader.loadAsync(model, e => this.onProgress?.(e, name, model))
-      this._prepareMaterials(gltf.scene, emissive)
+      const lamps = this._prepareMaterials(gltf.scene, emissive)
       const [a, b, c] = ground
       const level = new THREE.Group()
       // 平面 y = a·x + b·z + c 的法線 (-a, 1, -b) 轉到正上方，平面上 (0, c, 0) 那點移到原點
@@ -310,6 +344,7 @@ export class Environment {
       level.position.set(0, c, 0).applyQuaternion(level.quaternion).negate()
       level.add(gltf.scene)
       const group = new THREE.Group()
+      group.userData.lamps = lamps
       group.add(level)
       const floorMaterial = await floorLoad
       if (floorMaterial) group.add(this._buildFloor(floorMaterial, level, floor))

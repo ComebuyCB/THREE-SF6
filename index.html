@@ -184,10 +184,50 @@
       <button class="index_over-restart index_menu-btn" type="button" data-action="resume">繼續</button>
       <button class="index_over-restart index_menu-btn" type="button" data-action="restart">重新開始</button>
       <button class="index_over-restart index_menu-btn" type="button" data-action="moves">招式表</button>
-      <button class="index_over-restart index_menu-btn" type="button" data-action="fullscreen">切換全螢幕（F11）</button>
+      <button class="index_over-restart index_menu-btn" type="button" data-action="settings">設定</button>
       <button class="index_over-restart index_menu-btn" type="button" data-action="help">操作說明</button>
     </div>
     <p class="index_menu-hint">W / S 選擇、F 確定、Esc 回到遊戲</p>
+  </section>
+
+  <!--
+    設定（主選單 → 設定，engine/ui/settingsMenu.js）：畫質、音量；改了馬上套用並存起來
+    每一列 .js-settings-row（data-setting = 設定的 key）：W / S 選、A / D 調整；滑鼠移上去也會選它
+  -->
+  <section id="settingsMenu" class="index_cards index_menu" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" hidden>
+    <h2 id="settingsTitle" class="index_cards-title">設定</h2>
+    <div class="index_settings">
+      <div class="index_settings-row js-settings-row" data-setting="quality">
+        <span id="settingsQuality" class="_label">畫質</span>
+        <div class="_options" role="radiogroup" aria-labelledby="settingsQuality">
+          <button class="_option js-settings-option" type="button" role="radio" data-value="low">低</button>
+          <button class="_option js-settings-option" type="button" role="radio" data-value="high">高</button>
+        </div>
+      </div>
+      <!-- 全螢幕：按鈕文字由 main.js 依目前狀態改（開啟 / 離開） -->
+      <div class="index_settings-row js-settings-row" data-setting="fullscreen">
+        <span class="_label">全螢幕</span>
+        <button class="_toggle js-settings-action" type="button" data-action="fullscreen" aria-pressed="false">開啟</button>
+      </div>
+      <label class="index_settings-row js-settings-row" data-setting="master">
+        <span class="_label">總音量</span>
+        <input class="_range js-settings-range" type="range" min="0" max="100" step="5" data-setting="master">
+        <span class="_value js-settings-value"></span>
+      </label>
+      <label class="index_settings-row js-settings-row" data-setting="music">
+        <span class="_label">環境音</span>
+        <input class="_range js-settings-range" type="range" min="0" max="100" step="5" data-setting="music">
+        <span class="_value js-settings-value"></span>
+      </label>
+      <label class="index_settings-row js-settings-row" data-setting="sfx">
+        <span class="_label">音效</span>
+        <input class="_range js-settings-range" type="range" min="0" max="100" step="5" data-setting="sfx">
+        <span class="_value js-settings-value"></span>
+      </label>
+      <p class="index_settings-note js-settings-note"></p>
+      <button class="index_over-restart index_menu-btn js-settings-row js-settings-close" type="button" data-setting="back">返回</button>
+    </div>
+    <p class="index_menu-hint">W / S 選擇、A / D 調整、F 確定、Esc 返回</p>
   </section>
 
   <!-- 招式表（主選單 → 招式表）：內容由 moveList.js 照人物的招式產生 -->

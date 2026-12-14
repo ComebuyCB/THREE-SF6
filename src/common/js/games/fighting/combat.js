@@ -274,7 +274,7 @@ export class Combat {
     this._updateDashThrough()
     this._checkGrabs()
     this._updateLock()
-    this.space.resolvePush(list, { prevPos: this.prevPos })
+    this.space.resolvePush(list, { prevPos: this.prevPos, isGrabbing: !!this.lock?.isGrab }) // 抓技吸附中不推擠（抓的距離可能比推擠距離近）
     this.space.checkWallBounce(list)
     this._checkWallSplats()
 
@@ -559,7 +559,7 @@ export class Combat {
         this.space.aimAt(f, other)
         const fwd = this.space.forward(f)
         let end
-        if (f.isLastPassStop) end = other.model.position.clone().addScaledVector(fwd, -(f.pushHalfWidth + other.pushHalfWidth))
+        if (f.isLastPassStop) end = other.model.position.clone().addScaledVector(fwd, -this.space.getPushGap(f, other))
         else if (f.isLastPass && d.lastDistance) end = pos.clone().addScaledVector(fwd, d.lastDistance)
         else end = other.model.position.clone().addScaledVector(fwd, d.gap)
         end.y = pos.y
@@ -690,7 +690,7 @@ export class Combat {
       this.hooks.onHit?.(attacker, target, { move, isLaunch, isBlock: false, hitstop: this.hitstop })
 
       if (move.lock && !isLaunch && !this.lock) {
-        const gap = attacker.pushHalfWidth + target.pushHalfWidth
+        const gap = this.space.getPushGap(attacker, target)
         this.lock = { attacker, target, offset: Math.max(gap, move.lock.distance ?? gap), lift: null, juggleHits: -1 } // 吸附到攻擊方正前方
       }
 
@@ -995,6 +995,7 @@ export class LineSpace {
       getHalfWidth: () => 7.5, // 場地半寬（會隨 GUI、場景改變，用函式取）
       maxDistance: 5,
       overheadHeight: 1.4, // 高度差超過這個（公尺）就不推擠（越過頭頂）
+      pushGap: null, // 兩人都在地上時，中心最近幾公尺；null = 兩人的 pushHalfWidth 加起來（空中照 airPushHalfWidth 算）
     }
 
     // 1. merge options
@@ -1074,24 +1075,30 @@ export class LineSpace {
     fighter.x = Math.max(-limit, Math.min(limit, fighter.x))
   }
 
+  /** 兩人在地上時中心最近的距離（推擠、吸附、穿越後停下的位置都用它） */
+  getPushGap(a, b) {
+    return this.pushGap ?? a.pushHalfWidth + b.pushHalfWidth
+  }
+
   /** 兩人之間推擠用的半寬：空中用 airPushHalfWidth（比較窄），地上用 pushHalfWidth */
   _getPushHalfWidth(fighter) {
     return fighter.isAirborne ? fighter.airPushHalfWidth ?? fighter.pushHalfWidth : fighter.pushHalfWidth
   }
 
-  /** 推擠：兩人推擠框重疊時各退一半；有一方卡在邊界時由另一方全退；超過最遠距離時拉回 */
-  resolvePush([p1, p2], { prevPos }) {
+  /** 推擠：兩人推擠框重疊時各退一半；有一方卡在邊界時由另一方全退；超過最遠距離時拉回；isGrabbing = 抓技吸附中，不推擠 */
+  resolvePush([p1, p2], { prevPos, isGrabbing = false }) {
     const limit = this.getHalfWidth()
 
     // 兩人座標完全相同時，以 P1 在左為準
     const left = p1.x <= p2.x ? p1 : p2
     const right = left === p1 ? p2 : p1
-    const minGap = this._getPushHalfWidth(left) + this._getPushHalfWidth(right) // 空中比較窄
+    // 都在地上 = pushGap；有人在空中照半寬算（空中比較窄）
+    const minGap = left.isAirborne || right.isAirborne ? this._getPushHalfWidth(left) + this._getPushHalfWidth(right) : this.getPushGap(left, right)
     const overlap = minGap - (right.x - left.x)
     // 高度差超過大半個身高（跳過對手頭頂）時不推擠，可以越過去換邊
     const isOverhead = Math.abs(p1.y - p2.y) > this.overheadHeight
     // 穿越中（dashThrough）不推擠，才能穿過對手
-    const isPassing = p1.isPassing || p2.isPassing
+    const isPassing = p1.isPassing || p2.isPassing || isGrabbing
 
     if (overlap > 0 && !isOverhead && !isPassing) {
       left.x -= overlap / 2

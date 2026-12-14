@@ -6,6 +6,7 @@ import { MixamoLoader } from './engine/assets/mixamoLoader.js'
 import { Stage } from './games/fighting/stage.js'
 import { Hud } from './games/fighting/hud.js'
 import { Popup } from './engine/ui/popup.js'
+import { SettingsMenu } from './engine/ui/settingsMenu.js'
 import { Sound } from './engine/audio/sound.js'
 import { HitEffect } from './engine/fx/hitEffect.js'
 import { FootMarker } from './games/fighting/footMarker.js'
@@ -180,27 +181,29 @@ class FighterViewer {
         // 模型中央是房子與門口台階：往後移，人物站在房子前的空地，房子當背景
         閥門房: {
           model: `${MODEL_DIR}/background/bayard_station_valve_house.glb`, ground: [0.0013, -0.0167, 9.416], transform: { x: 1.5, y: -0.05, z: -8.1, rotation: 0, scale: 0.9 }, halfWidth: 7.8,
-          props: [{ type: 'sit', url: `${MODEL_DIR}/items/animated_fire.glb`, sound: { name: 'campfire' }, warpTo: '後室', playFrames: -40, position: [33.5, -0.45, 6.6] }],
+          // 跟中世紀大教堂 (12, 10) 的營火互相連接（坐下傳送）
+          props: [{ type: 'sit', url: `${MODEL_DIR}/items/animated_fire.glb`, sound: { name: 'campfire' }, warpTo: '中世紀大教堂', playFrames: -40, position: [33.5, -0.45, 6.6] }],
         },
         // 室內（天花板約 2.8 公尺）：模型裡 (-28, -1) 那塊大廳移到場地中心，打鬥線到鏡頭之間左右 7.5 公尺內沒有牆，背後牆約 3 公尺
-        後室: {
+        後室_VR: {
           model: `${MODEL_DIR}/background/backrooms_vr.glb`, ground: [0, 0, -0.12], transform: { x: 28, y: 0, z: 1, rotation: 0, scale: 1 }, place: '室內',
           props: [
-            { type: 'sit', url: `${MODEL_DIR}/items/animated_fire.glb`, sound: { name: 'campfire' }, playFrames: -10, position: [28, 0, 2] },
-            // 跟 PSX後室的營火互相連接（坐下傳送）
-            { type: 'sit', url: `${MODEL_DIR}/items/animated_fire.glb`, sound: { name: 'campfire' }, warpTo: 'PSX後室', playFrames: -40, position: [-21, 0, -2] },
+            // 跟中世紀大教堂 (6, -50) 的營火互相連接（坐下傳送）
+            { type: 'sit', url: `${MODEL_DIR}/items/animated_fire.glb`, sound: { name: 'campfire' }, warpTo: '中世紀大教堂', playFrames: -10, position: [28, 0, 2] },
+            // 跟後室_PSX 的營火互相連接（坐下傳送）
+            { type: 'sit', url: `${MODEL_DIR}/items/animated_fire.glb`, sound: { name: 'campfire' }, warpTo: '後室_PSX', playFrames: -40, position: [-21, 0, -2] },
             // 櫃子靠在打鬥場地後面的牆邊（牆約在 z = -3.3），門朝鏡頭（+z）
             { type: 'hide', url: `${MODEL_DIR}/items/locker_rough_texture.glb`, position: [3, 0, -2.9], facing: 0 },
           ],
         },
         // PSX 後室：PS1 風格的低面數後室；模型裡 (6, -22) 那塊移到場地中心：左右 9 公尺、前 16 公尺、背後牆 6 公尺，打鬥線到鏡頭之間沒有牆
-        PSX後室: {
+        後室_PSX: {
           model: `${MODEL_DIR}/background/psx_-_backroom.glb`, ground: [0, 0, -0.34], transform: { x: -6, y: 0, z: 22, rotation: 0, scale: 1 }, place: '室內',
-          // 跟後室 (-21, 0, -2) 的營火互相連接（坐下傳送）
-          props: [{ type: 'sit', url: `${MODEL_DIR}/items/animated_fire.glb`, sound: { name: 'campfire' }, warpTo: '後室', playFrames: -40, position: [3.5, 0, -23.5] }],
+          // 跟後室_VR (-21, 0, -2) 的營火互相連接（坐下傳送）
+          props: [{ type: 'sit', url: `${MODEL_DIR}/items/animated_fire.glb`, sound: { name: 'campfire' }, warpTo: '後室_VR', playFrames: -40, position: [3.5, 0, -23.5] }],
         },
         // Kane 後室（kane pixels）：原檔天花板 5.4 公尺，縮到 0.55 倍（約 3 公尺）；模型裡 (0, -39) 有燈的走道移到場地中心，打鬥線到鏡頭之間沒有牆
-        Kane後室: { model: `${MODEL_DIR}/background/backrooms_kane_pixels_map_asinc.glb`, ground: [0, 0, -0.19], transform: { x: 0, y: 0, z: 21.45, rotation: 0, scale: 0.55 }, place: '室內', view: { far: 200, fogNear: 40, fogFar: 180 }, emissive: { LIGHTZZZ: 0xfff6dc } },
+        後室_Kane: { model: `${MODEL_DIR}/background/backrooms_kane_pixels_map_asinc.glb`, ground: [0, 0, -0.19], transform: { x: 0, y: 0, z: 21.45, rotation: 0, scale: 0.55 }, place: '室內', view: { far: 200, fogNear: 40, fogFar: 180 }, emissive: { LIGHTZZZ: 0xfff6dc } },
         // 舊地鐵隧道：一整圈環狀隧道，原檔淨空只有寬 1.25、高 1.27 公尺，放大 3 倍（約寬 3.75、高 3.8 公尺）
         // 模型裡 z = -6.875 那段沿 x 的直線（約 18 公尺 × 3 倍）移到場地中心，沿隧道打；正後方 x = 0 有岔出去的通道當背景
         // 鏡頭在隧道牆外面，一定要開鏡頭避開物體
@@ -208,6 +211,22 @@ class FighterViewer {
         // 沿馬路打，左右 7.5 公尺內沒有障礙物，背後約 15 公尺是一排建築；街道很長、大樓很高，看遠一點
         城市: { model: `${MODEL_DIR}/background/procedural_city_5.glb`, transform: { x: 35, y: 0, z: -58.5, rotation: 0, scale: 1 }, view: { far: 400, fogNear: 60, fogFar: 350 } },
         地鐵隧道: { model: `${MODEL_DIR}/background/old_metro_tunnel_free.glb`, ground: [0, 0, 0.408], transform: { x: 0, y: 0, z: 14, rotation: 0, scale: 2 }, place: '室內', cameraCollision: true },
+        // 中世紀大教堂（程式產生的暗色風化哥德風模型，含程式產生的貼圖）：模型原點 = 教堂正面前的石板廣場（左右 ±14 公尺），大門在原點正後方 12 公尺（寬 5、高約 9 公尺，門開著可以走進去）
+        // 場地中心 = 模型裡 (0, -7)（廣場靠教堂那半邊，transform z = 7），場地半寬 14 = 整個廣場寬；以下 props、patrol 都是世界座標（= 模型座標 z + 7）
+        // 鏡頭那側（+z）是中間的卵石道，兩旁各 6 座雕像（天使、騎士）與燈柱；左側草地有墓園；教堂內部：中殿寬約 13.6、長約 37 公尺，長椅（面向祭壇）、祭壇在最裡面
+        // 草地 147 公尺見方（中心在 z = -20）；火盆、燈籠是模型裡的點光源（GameCore 依早晚調亮度、低畫質關掉）
+        // 巡邏：模型原點（廣場靠卵石道那邊）↔ 教堂裡祭壇前
+        中世紀大教堂: {
+          model: `${MODEL_DIR}/background/medieval_cathedral.glb`, transform: { x: 0, y: 0, z: 7, rotation: 0, scale: 1 }, halfWidth: 14.5,
+          view: { far: 200, fogNear: 40, fogFar: 130 }, // 草地邊緣約 70 公尺外：霧拉近一點，邊緣不會太明顯
+          patrol: [[0, 0, 7], [0, 0, -35]],
+          props: [
+            // 營火 1：模型裡 (12, 10)，卵石道右邊的草地（雕像外側），跟閥門房的營火互相連接（坐下傳送）
+            { type: 'sit', url: `${MODEL_DIR}/items/animated_fire.glb`, sound: { name: 'campfire' }, warpTo: '閥門房', playFrames: -40, position: [12, -0.07, 17] },
+            // 營火 2：模型裡 (6, -50)，教堂裡祭壇右邊的第二層台階上（高 0.4），跟後室_VR (28, 0, 2) 的營火互相連接
+            { type: 'sit', url: `${MODEL_DIR}/items/animated_fire.glb`, sound: { name: 'campfire' }, warpTo: '後室_VR', playFrames: -40, position: [6, 0.4, -43] },
+          ],
+        },
       },
       // 天空（GUI 可切換）：procedural = 程式畫的動態天空（skyDome.js）；其餘是 2:1 全景圖，當作無限遠的背景，3D 場景沒擋住的地方看得到
       skies: {
@@ -264,19 +283,20 @@ class FighterViewer {
         // 格鬥：動力系統（src/sound/fight/drive）
         DI: { url: `${FIGHT_DRIVE_SOUND_DIR}/DI.mp3`, volume: 0.2 },
         // 環境（src/sound/ambient）：循環播放；雨聲跟著雨量、營火聲跟著離人物的距離（見 _updateAmbientSound）
-        raining: `${AMBIENT_SOUND_DIR}/raining.wav`,
+        raining: { url: `${AMBIENT_SOUND_DIR}/raining.wav`, bus: 'music' }, // 歸在設定的「環境音」（跟背景音樂同一條音量）
         campfire: { url: `${AMBIENT_SOUND_DIR}/campfire.mp3`, volume: 0.7 },
         // 天氣（src/sound/weather）：之後加
-        // 背景音樂（src/sound/bgm）：載入完、按任意鍵開始後循環播放（_waitStart）
-        bgm: { url: `${BGM_SOUND_DIR}/silent-night-crickets-bullfrogs-insects-call-frogs.mp3`, volume: 0.8 },
-        roundJingle: { url: `${BGM_SOUND_DIR}/start-and-end.mp3`, volume: 0.5 }, // 回合音樂：開頭給開打、結尾給倒地（roundSounds）
+        // 背景音樂（src/sound/bgm）：載入完、按任意鍵開始後循環播放（_waitStart），白天 / 晚上依時間交叉淡入淡出（_updateBgm）
+        bgmDay: { url: `${BGM_SOUND_DIR}/farmhouse-summer-early-morning-rural-countryside.mp3`, volume: 0.3, bus: 'music' },
+        bgmNight: { url: `${BGM_SOUND_DIR}/silent-night-crickets-bullfrogs-insects-call-frogs.mp3`, volume: 0.8, bus: 'music' },
+        roundJingle: { url: `${BGM_SOUND_DIR}/start-and-end.mp3`, volume: 0.5, bus: 'music' }, // 回合音樂：開頭給開打、結尾給倒地（roundSounds）
       },
       // 回合音樂（sounds.roundJingle）播哪一段：from 開始秒數（負數 = 從結尾往前算）、duration 秒
       roundSounds: {
         start: { from: 0, duration: 4 }, // 字幕出現 Fight 時：前 4 秒
         end: { from: -4, duration: 4 }, // 血量 0 倒地第 1 幀：後 4 秒
       },
-      bgmFade: 2, // 背景音樂開始時的淡入秒數
+      bgmFade: 2, // 背景音樂開始時的淡入秒數；早晚切換時每一段音量變化也用這個秒數平滑過去
       // 天氣聲：音量變化的平滑秒數（雨量本身也會依天氣過渡慢慢變，兩個疊起來）
       weatherSoundFade: 1,
       propSoundFade: 0.3, // 物件聲（營火）音量跟著距離變化的平滑秒數
@@ -437,7 +457,14 @@ class FighterViewer {
       onLoseChoice: isRestart => this._startRound({ level: isRestart ? 1 : this.round.level }),
     })
     this.walkBack = null // 打贏後兩人回到開場位置中：{ isUp（P2 起身完了）, hop（飛回去中）}
-    this.sound = new Sound({ files: this.sounds })
+    // 設定（主選單 → 設定）：畫質、音量；存在 localStorage，一開始就照存的值建立聲音、渲染器（_applySettings）
+    this.settings = new SettingsMenu({
+      onChange: (values, key) => this._applySettings(values, key),
+      onClose: () => this._setSettingsOpen(false),
+      onAction: action => action === 'fullscreen' && this._toggleFullscreen(),
+    })
+    const { master, music, sfx } = this.settings.values
+    this.sound = new Sound({ files: this.sounds, volume: master, busVolumes: { music, sfx } })
     this.isLoading = false
     this.params = {
       p1: this.characters[0].name,
@@ -495,7 +522,9 @@ class FighterViewer {
     this.bindEvents()
     this.core.start()
 
-    this.isWaitingStart = true // 一開始載入：載入畫面留著，載完按任意鍵才開始第一局（_waitStart）
+    this.isBgmOn = false // 背景音樂開始播了沒（按任意鍵開始後才播，_updateBgm）
+    this.bgmLevels = {} // 背景音樂（bgmDay / bgmNight）最後設定的音量
+    this.isWaitingStart = true //一開始載入：載入畫面留著，載完按任意鍵才開始第一局（_waitStart）
     try {
       // 兩個人物（含所有動作檔）一起下載，載入畫面的百分比才是全部檔案加起來的總進度
       this._showLoading(true)
@@ -532,7 +561,7 @@ class FighterViewer {
       window.removeEventListener('keydown', start, true)
       window.removeEventListener('pointerdown', start, true)
       this.sound.unlock() // 攔下了按鍵，音效的自動解鎖收不到：這裡解鎖
-      this.sound.setLoop('bgm', 1, this.bgmFade) // 背景音樂循環播放（音量見 sounds.bgm；解鎖 / 載入好之後才真的開始）
+      this.isBgmOn = true // 背景音樂開始循環播放（_updateBgm：依時間決定白天 / 晚上的音量；解鎖 / 載入好之後才真的開始）
       this.isWaitingStart = false
       this._showLoading(false) // 「按任意鍵開始...」留著一起淡出（is_ready 等下次打開載入畫面才拿掉）
       this.round.startReady()
@@ -547,6 +576,7 @@ class FighterViewer {
       if (isOpen) this.popups.forEach(other => other !== popup && other.isOpen && other.toggle(false))
     }
     this.helpMenuEl?.querySelector('.js-help-close')?.addEventListener('click', () => this._setHelpOpen(false))
+    document.addEventListener('fullscreenchange', () => this._showFullscreenState())
     this.popups = ['#debugHelp'].filter(el => document.querySelector(el)).map(el => new Popup({ el, onToggle: closeOthers }))
     // 滑鼠右鍵是重攻擊：不跳出瀏覽器的右鍵選單
     window.addEventListener('contextmenu', e => e.preventDefault())
@@ -584,6 +614,7 @@ class FighterViewer {
         if (e.repeat || performance.now() - this.menuOpenedAt <= 300) return
         if (this.moveList.isOpen) this._setMoveListOpen(false) // 招式表：先回到主選單
         else if (this.isHelpOpen) this._setHelpOpen(false) // 操作說明：先回到主選單
+        else if (this.settings.isOpen) this.settings.close() // 設定：先回到主選單
         else this._setMenuOpen(!this.isMenuOpen)
         return
       }
@@ -824,6 +855,10 @@ class FighterViewer {
 
   /** 主選單開著時的按鍵：W / ↑、S / ↓ 上下選（頭尾循環）、F 確定（Enter / 空白鍵由按鈕本身的 click 處理） */
   _onMenuKey(e) {
+    if (this.settings.isOpen) {
+      this.settings.onKey(e) // W / S 選哪一列、A / D 調整、F 確定
+      return
+    }
     if (this.isHelpOpen) {
       // 操作說明：W / S（↑ / ↓）往上 / 往下捲、F 返回
       const scroll = { KeyW: -1, ArrowUp: -1, KeyS: 1, ArrowDown: 1 }[e.code]
@@ -905,7 +940,7 @@ class FighterViewer {
     }
   }
 
-  /** 主選單按鈕：繼續 / 重新開始 / 招式表 / 切換全螢幕 / 操作說明 */
+  /** 主選單按鈕：繼續 / 重新開始 / 招式表 / 設定 / 操作說明 */
   _onMenuAction(action) {
     if (action === 'resume') {
       this._setMenuOpen(false)
@@ -914,13 +949,53 @@ class FighterViewer {
       this._restartFromMenu()
     } else if (action === 'moves') {
       this._setMoveListOpen(true)
-    } else if (action === 'fullscreen') {
-      // 選單留著（全螢幕切換後可以再按 Esc 回到遊戲）
-      if (document.fullscreenElement) document.exitFullscreen?.()
-      else document.documentElement.requestFullscreen?.().catch(() => {})
     } else if (action === 'help') {
       this._setHelpOpen(true)
+    } else if (action === 'settings') {
+      this._setSettingsOpen(true)
     }
+  }
+
+  /** 全螢幕切換（設定 → 全螢幕；設定視窗留著，切換後可以再按 Esc 回到遊戲） */
+  _toggleFullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen?.()
+    else document.documentElement.requestFullscreen?.().catch(() => {})
+  }
+
+  /** 設定裡全螢幕按鈕的文字跟著目前狀態（按 Esc 離開全螢幕也會變；瀏覽器的 F11 全螢幕不會通知網頁，不算） */
+  _showFullscreenState() {
+    const isOn = !!document.fullscreenElement
+    this.settings.setActionState('fullscreen', { text: isOn ? '離開' : '開啟', isOn })
+  }
+
+  /** 設定開關：跟操作說明一樣蓋在主選單上，關掉回到主選單 */
+  _setSettingsOpen(isOpen) {
+    this.menuEl.hidden = isOpen
+    if (isOpen) this.settings.open()
+    else this._showMenuFocus() // settings.close 會再呼叫回來（onClose），這裡不重複關
+  }
+
+  /** 套用設定：畫質 → 渲染器；音量 → 總音量、音樂、音效（key 沒給 = 全部） */
+  _applySettings(values, key) {
+    if (!key || key === 'quality') this.core?.setQuality(values.quality)
+    if (!key || key === 'master') this.sound.setVolume(values.master)
+    if (!key || key === 'music') this.sound.setBusVolume('music', values.music)
+    if (!key || key === 'sfx') this.sound.setBusVolume('sfx', values.sfx)
+  }
+
+  /**
+   * 設定視窗下方顯示瀏覽器用哪張顯示卡畫圖
+   * 沒用到顯示卡（硬體加速關掉、軟體繪圖）時提醒怎麼打開，沒存過畫質的話先用低畫質
+   */
+  _showGpuInfo() {
+    const name = this.core.gpuName || '（瀏覽器不提供）'
+    if (!this.core.isSoftwareGpu) {
+      this.settings.setNote(`顯示卡：${name}`)
+      return
+    }
+    this.settings.setNote(`顯示卡：${name}
+瀏覽器沒有用到顯示卡，畫面會很頓：請到瀏覽器設定 → 系統，打開「使用圖形加速功能」後重新開啟瀏覽器`, true)
+    this.settings.setDefault('quality', 'low')
   }
 
   /** 主選單「重新開始」：自由模式直接切回格鬥模式，電腦難度回到 Lv 1 重新開一局 */
@@ -1626,6 +1701,7 @@ class FighterViewer {
       // 格鬥鏡頭一開始的位置：比 GameCore 預設 [0, 1.4, 4.5] 近約滾輪 2 格（距離 × 0.95²）；鏡頭與注視點一起往上 fightCameraY - 1（人物在畫面裡往下，腳下留空少一點）
       view: { position: [0, 0.36 + this.fightCameraY, 4.06], target: [0, this.fightCameraY, 0] },
       lights: { shadowHalfWidth: this.stageHalfWidth + 2 }, // 陰影範圍涵蓋整個場地寬度
+      quality: this.settings.values.quality, // 畫質（設定選單）
       cameraShake: { duration: this.cameraShake.frames / FPS, frequency: this.cameraShake.frequency },
       hooks: {
         onUpdate: realDelta => this._update(realDelta),
@@ -1666,6 +1742,7 @@ class FighterViewer {
       cameraDrag: core.cameraDrag,
     })
     this.cameraCollision.setEnabled(this.params.cameraCollision)
+    this._showGpuInfo()
     this.setSky(this.params.sky)
     this.setScene(this.params.scene)
     this.defaultCamera = { pos: this.camera.position.clone(), target: this.controls.target.clone() } // 格鬥模式的預設鏡頭（離開自由模式時回到這裡）
@@ -1712,7 +1789,8 @@ class FighterViewer {
     // P1 腳底的淡藍色橢圓（範圍同推擠框）
     this.footMarker = new FootMarker({ scene: this.scene })
     // 戰鬥流程兩種模式共用，只換空間規則：格鬥模式 LineSpace、自由模式 FreeMode 的 PlaneSpace
-    this.lineSpace = new LineSpace({ getHalfWidth: () => this.stageHalfWidth, maxDistance: this.maxDistance, overheadHeight: this.characterHeight * 0.8 })
+    // pushGap：格鬥模式兩人在地上時中心最近幾公尺（推擠、吸附、穿越後停下）；自由模式的在 FreeMode 的 pushGap
+    this.lineSpace = new LineSpace({ getHalfWidth: () => this.stageHalfWidth, maxDistance: this.maxDistance, overheadHeight: this.characterHeight * 0.8, pushGap: 0.6 })
     this.combat = new Combat({
       space: this.lineSpace,
       sound: this.sound,
@@ -2829,6 +2907,26 @@ class FighterViewer {
     this._updateScreenTint()
     this._updateXray()
     this._updateAmbientSound()
+    this._updateBgm()
+  }
+
+  /**
+   * 背景音樂：白天（bgmDay）/ 晚上（bgmNight）跟著天色（atmosphere.daylight）交叉淡入淡出
+   * 用等功率曲線（sin / cos），交叉的中間聽起來不會突然變小聲；一開始（按任意鍵開始前）不播；下雨時淡出
+   */
+  _updateBgm() {
+    if (!this.isBgmOn) return
+    const d = THREE.MathUtils.clamp(this.atmosphere.daylight, 0, 1)
+    const dry = 1 - THREE.MathUtils.clamp(this.atmosphere.rainAmount, 0, 1) // 下雨時不放音樂：雨量跟著天氣慢慢變，音樂也跟著慢慢淡出 / 淡入
+    const levels = { bgmDay: Math.sin(d * Math.PI / 2) * dry, bgmNight: Math.cos(d * Math.PI / 2) * dry }
+    Object.entries(levels).forEach(([name, level]) => {
+      const last = this.bgmLevels[name]
+      // 只在音量變了一點以上才更新（setLoop 每次會重新開始淡入淡出）；第一次一定要設
+      if (last != null && Math.abs(level - last) < 0.02 && !(level < 0.001 && last !== 0)) return
+      const value = level < 0.001 ? 0 : level
+      this.bgmLevels[name] = value
+      this.sound.setLoop(name, value, this.bgmFade)
+    })
   }
 
   /**

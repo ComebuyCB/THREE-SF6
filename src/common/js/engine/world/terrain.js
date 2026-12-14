@@ -184,6 +184,15 @@ export class Terrain {
     return nearest
   }
 
+  /** 從 from 往 dir（單位向量）發射線，最遠 far：回傳最近碰到的場景 / 碰撞物件（沒有 = null） */
+  castRay(from, dir, far) {
+    if (!this.targets.length) return null
+    this._syncColliders()
+    this.raycaster.far = far
+    this.raycaster.set(from, dir)
+    return this._cast().find(item => item.object.visible) ?? null
+  }
+
   /** from → to 之間沒有被場景擋住（世界座標；沒有場景 = 一律看得到） */
   hasLineOfSight(from, to) {
     if (!this.targets.length) return true
