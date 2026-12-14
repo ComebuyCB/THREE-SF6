@@ -1,0 +1,13 @@
+{
+  "name": "cathedral-generator",
+  "private": true,
+  "description": "程式產生中世紀大教堂場景模型（GLB）",
+  "type": "module",
+  "scripts": {
+    "build": "node cathedral.mjs ../../src/model/background/medieval_cathedral.glb"
+  },
+  "dependencies": {
+    "three": "0.170.0",
+    "three-mesh-bvh": "0.8.3"
+  }
+}

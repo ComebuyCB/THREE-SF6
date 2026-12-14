@@ -5,3 +5,6 @@
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# 工具的套件（tools/*/ 底下 npm install 產生）
+node_modules/
