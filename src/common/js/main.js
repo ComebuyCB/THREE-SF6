@@ -52,6 +52,8 @@ class FighterViewer {
         { name: 'Zhao Tiechun', url: `${MODEL_DIR}/characters/meshy.glb`, brightness: 1.35, smile: { corners: [[-0.034, 1.556], [0.034, 1.556]], radius: 0.014, lift: 0.007, outward: 0.003, back: 0.002, minZ: 0.05 } },
         // Meshy2：AccuRIG 綁骨架，用 FbxToGlb 的 convert_accurig.py 轉檔（骨頭改成 mixamorig 名稱、0_T-Pose 設成靜止姿勢、減面到 20%，手指有拇指、食指、中指、小指）
         { name: 'Ming Wenjun', url: `${MODEL_DIR}/characters/meshy2.glb` },
+        // Lin Zhenwu：程式產生（tools/character，Blender + MPFB 人體 + 程式做的道服），MPFB 的 Mixamo 骨架
+        { name: 'Lin Zhenwu', url: `${MODEL_DIR}/characters/martial_artist.glb` },
         { name: 'Erika', url: `${MODEL_DIR}/characters/erika.glb` },
         { name: 'Remy', url: `${MODEL_DIR}/characters/remy.glb` },
         { name: 'Bladman', url: `${MODEL_DIR}/characters/bladman.glb` },
@@ -1319,7 +1321,25 @@ class FighterViewer {
     this._applySceneView(entry.view)
     this._applySceneCameraCollision(entry.cameraCollision)
     this.activeProp = null
-    return this.environment.setScene(name) // 場景模型換好（沒有模型 / 失敗 / 中途又換 = null）
+    const loading = this.environment.setScene(name) // 場景模型換好（沒有模型 / 失敗 / 中途又換 = null）
+    // 自由模式中換場景（GUI、營火傳送）：P2 到格鬥位置等著
+    loading.then(() => {
+      if (this.params.scene === name && this.freeMode?.isActive) this._placeP2AtFightSpot(entry)
+    })
+    return loading
+  }
+
+  /**
+   * P2 站到格鬥位置等著：場景設定的第一個 fightSpots（沒設定 = 場地中心，世界原點）的 P2 開場位置（x = startGap / 2），面向場地中心
+   * 剛換好場景時是預設擺放，fightSpots 的座標就是世界座標；格鬥方向照 _moveToFightSpot（場景多轉 r 度後，格鬥線是世界 x 軸）
+   */
+  _placeP2AtFightSpot(entry) {
+    const { x = 0, y = 0, z = 0, r = 0 } = entry.fightSpots?.[0] ?? {}
+    const angle = THREE.MathUtils.degToRad(-r)
+    const up = new THREE.Vector3(0, 1, 0)
+    const side = new THREE.Vector3(1, 0, 0).applyAxisAngle(up, angle) // 格鬥線的 +x（P2 那一邊）
+    const pos = new THREE.Vector3(x, y, z).addScaledVector(side, this.startGap / 2)
+    this.freeMode.teleport('p2', pos, side.negate())
   }
 
   /** 場景要求的鏡頭避開物體：進入時強制打開並記下原本的設定，切到不要求的場景時還原 */
@@ -1386,10 +1406,13 @@ class FighterViewer {
     const screen = fm.isActive && fm.isFirstPerson && fm.followSlot === 'p1' ? this.firstPersonPrompt : null
     // 營火傳送換地圖中：不能起身，提示變灰、改成「移動中…」
     const isWarpLocked = !!this.warp && this.warp.phase !== 'in'
+    // 遠處提示（營火上方的光點）：自由模式中，依鏡頭跟著的人離物件多遠淡入淡出；正在用的物件不顯示
+    const follower = fm.isActive && !this.returning ? this[fm.followSlot] : null
     const getFocus = (prop, isUsing, isActive) => {
       const isDisabled = isUsing && isWarpLocked
       const label = isDisabled ? prop.labels.warping ?? '' : prop.getLabel(isUsing)
-      return { isActive, label, camera: this.camera, screen, isDisabled }
+      const beaconPoint = follower && !isUsing ? follower.model.position : null
+      return { isActive, label, camera: this.camera, screen, isDisabled, beaconPoint }
     }
     this.props.forEach(prop => {
       const isUsing = prop === this.activeProp
@@ -1435,7 +1458,7 @@ class FighterViewer {
   /**
    * 營火傳送（營火設定 warpTo）：
    * 1. out：黑暗霧近 0、遠 sceneWarp.far → 0（fadeOut 秒），四周慢慢變全黑；中途沒坐著了（被打中、離開自由模式）就不傳送，直接亮回來
-   * 2. load：換場景，載入完成後把人物放到新場景營火前（跟原本營火的相對位置一樣，朝向不變），坐著的營火換成新的那個
+   * 2. load：換場景，載入完成後把 P1 放到新場景營火前（跟原本營火的相對位置一樣，朝向不變；P2 到格鬥位置等著），坐著的營火換成新的那個
    * 3. in：黑暗霧遠 0 → far（fadeIn 秒）亮回來，結束後還原 GUI 的黑暗霧設定；從這裡開始可以按 F 起身
    */
   _startWarp(prop) {
@@ -1483,9 +1506,9 @@ class FighterViewer {
     this._applyDarkFog()
   }
 
-  /** 換場景（全黑時）：載入完成後人物放到新場景營火前的相對位置，再亮回來 */
+  /** 換場景（全黑時）：載入完成後 P1 放到新場景營火前的相對位置（P2 到格鬥位置等著，見 setScene），再亮回來 */
   async _warpScene(w) {
-    const fighters = ['p1', 'p2'].filter(slot => this[slot])
+    const fighters = ['p1'].filter(slot => this[slot])
     const offsets = Object.fromEntries(fighters.map(slot => [slot, this[slot].model.position.clone().sub(w.from).setY(0)]))
     // 坐著的營火先留著（換場景不刪）：新營火載好之前由它頂替，畫面上的營火不會不見一下
     const keep = this.activeProp?.kind === 'sit' ? this.activeProp : null

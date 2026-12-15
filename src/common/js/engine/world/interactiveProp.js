@@ -1,10 +1,12 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { PropBeacon } from './propBeacon.js'
 
 /**
  * InteractiveProp：場景裡可以互動的物件（跟玩法無關；營火 SitSpot、櫃子 HideSpot 都繼承這個）
  * - 載入 GLB、放在世界座標 position；有給 height 時自動縮放到這個高度、底部貼地
  * - 角色走到 radius 公尺內（isNear）：物件發亮（材質自發光；lightIntensity > 0 時再加點光源），上方顯示按鍵提示（F + label）
+ * - beacon.enabled：遠處就看得到的提示（物件上方的光點 + 往下飄的亮粒子，見 propBeacon.js），走近時淡出
  * - 子類別在 onLoaded(gltf) 做自己的事（例如播動畫、記下門的位置）
  * 提示框（#interactPrompt）全場共用：只有正在顯示提示的物件會把它藏起來，多個物件不會互相蓋掉
  */
@@ -25,6 +27,8 @@ export class InteractiveProp {
       promptHeight: 0.3, // 提示在物件頂端上方多高（公尺）
       // 發亮：點光源（lightIntensity 0 = 不加燈），材質自發光的顏色與強度，淡入淡出速度（每秒）
       glow: { color: 0xffffff, lightIntensity: 0, lightDistance: 4, emissive: 0x666666, emissiveIntensity: 0.5, emissiveBoost: 0.8, speed: 6 },
+      // 遠處提示：enabled = 要不要有；其餘是 PropBeacon 的選項（color、height、size、near、far…，沒給用它的預設值）
+      beacon: { enabled: false },
     }
 
     // 1. merge options（子類別的預設值從 this.defaults 來，使用的人給的 options 優先）
@@ -57,6 +61,7 @@ export class InteractiveProp {
     this.mixer = null
     this.materials = [] // { material, emissive（原本的顏色）, intensity（原本的強度）, hasMap }
     this.light = null
+    this.beaconEffect = null // PropBeacon（beacon.enabled 時，載入完才建）
     this.top = 1 // 物件高度（公尺，載入後量）
     this.glowLevel = 0 // 0 ~ 1：目前發亮程度
     this.isShowingPrompt = false
@@ -100,6 +105,12 @@ export class InteractiveProp {
         this.light = new THREE.PointLight(color, 0, lightDistance)
         this.light.position.set(0, (this.top * 0.5) / this.group.scale.y, 0)
         this.group.add(this.light)
+      }
+      if (this.beacon.enabled) {
+        const { enabled, ...options } = this.beacon
+        const top = this.group.position.clone()
+        top.y += this.top
+        this.beaconEffect = new PropBeacon({ ...options, scene: this.scene, position: top.toArray() })
       }
       if (gltf.animations.length) this.mixer = new THREE.AnimationMixer(gltf.scene)
       this.onLoaded(gltf)
@@ -149,11 +160,12 @@ export class InteractiveProp {
   /**
    * 每個畫面更新：動畫、發亮、提示
    * @param {number} delta 遊戲時間（秒）
-   * @param {{ isActive: boolean, label: string, camera: THREE.Camera, screen: { x: number, y: number } | null, isDisabled: boolean }} focus
+   * @param {{ isActive: boolean, label: string, camera: THREE.Camera, screen: { x: number, y: number } | null, isDisabled: boolean, beaconPoint: THREE.Vector3 | null }} focus
    *   isActive = 要發亮、顯示提示；label = 提示文字；camera = 算提示的螢幕位置
    *   screen = 提示固定在螢幕上的位置（%，例如第一人稱放在準心下方），不跟著物件；isDisabled = 提示變灰（現在按了沒用）
+   *   beaconPoint = 跟著的人的位置（遠處提示依距離淡入淡出）；null = 不顯示遠處提示
    */
-  update(delta, { isActive = false, label = '', camera = null, screen = null, isDisabled = false } = {}) {
+  update(delta, { isActive = false, label = '', camera = null, screen = null, isDisabled = false, beaconPoint = null } = {}) {
     this.mixer?.update(delta)
     if (!this.isLoaded) return
 
@@ -163,6 +175,7 @@ export class InteractiveProp {
     if (Math.abs(target - this.glowLevel) < 0.001) this.glowLevel = target
     this._applyGlow(this.glowLevel)
     this._updatePrompt(isActive && !!camera, label, camera, screen, isDisabled)
+    this.beaconEffect?.update(delta, { camera, point: isActive ? null : beaconPoint })
   }
 
   /** 要不要被霧蓋住（例如正坐著的營火：黑暗中也看得見）；模型還沒載入時先記著 */
@@ -177,6 +190,7 @@ export class InteractiveProp {
     this.isDisposed = true
     this.scene.remove(this.group)
     this.mixer?.stopAllAction()
+    this.beaconEffect?.dispose()
     if (this.isShowingPrompt) this._setPromptVisible(false)
   }
 

@@ -373,12 +373,16 @@ export class FreeMode {
     return true
   }
 
-  /** 直接把人放到 pos（換場景傳送）：地面高度、防卡住的記錄（上一個位置、安全位置）、補間記錄一起重設 */
-  teleport(slot, pos) {
+  /**
+   * 直接把人放到 pos（換場景傳送）：地面高度、防卡住的記錄（上一個位置、安全位置）、補間記錄一起重設
+   * faceDir（世界方向）：有給就轉向這個方向
+   */
+  teleport(slot, pos, faceDir = null) {
     const fighter = this.fighters[slot]
     const st = this.states[slot]
     if (!fighter || !st) return
     fighter.model.position.copy(pos)
+    if (faceDir) this._aim(fighter, st, faceDir)
     fighter.groundY = pos.y
     st.lastPos = pos.clone()
     st.safe = { pos: pos.clone(), groundY: pos.y }

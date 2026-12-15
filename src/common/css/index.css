@@ -34,12 +34,39 @@ body { overflow: hidden; background: #1b1d22; color: #fff; font-family: var(--fo
 .index_loading.is_ready .index_loading-start { display: block; }
 @keyframes index_loadingBlink { 50% { opacity: .35; } }
 
-/* 互動提示（F 坐下 / 起身）：物件上方，位置由 sitSpot.js 寫入 --x / --y（畫面百分比） */
-.index_prompt { --x: 50%; --y: 50%; position: fixed; top: var(--y); left: var(--x); z-index: 6; display: flex; align-items: center; gap: 6px; margin: 0; padding: 4px 10px 4px 4px; translate: -50% -100%; background: rgba(0, 0, 0, .6); border: 1px solid rgba(255, 170, 90, .7); border-radius: 999px; color: #fff; font-size: 14px; box-shadow: 0 0 12px rgba(255, 140, 60, .5); pointer-events: none; }
+/* 互動提示（F 坐下 / 起身）：菱形按鍵 + 文字，下方一條細線指向物件；位置由 interactiveProp.js 寫入 --x / --y（畫面百分比，是細線末端的位置） */
+.index_prompt { --x: 50%; --y: 50%; --accent: #ffd089; --accent-glow: rgba(255, 170, 80, .55); position: fixed; top: var(--y); left: var(--x); z-index: 6; display: flex; align-items: center; gap: 8px; margin: 0; padding-bottom: 30px; translate: -18px -100%; color: #fff; font-size: 15px; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .85)); pointer-events: none; }
 .index_prompt[hidden] { display: none; }
-.index_prompt.is_disabled { border-color: rgba(255, 255, 255, .3); color: rgba(255, 255, 255, .6); box-shadow: none; }
-.index_prompt.is_disabled > ._key { background: #777; }
-.index_prompt > ._key { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; background: #ffb066; border-radius: 50%; color: #1b1d22; font: 700 13px var(--font-base); }
+/* 細線：從菱形往下指到物件，末端一個小亮點 */
+.index_prompt::before { content: ""; position: absolute; bottom: 5px; left: 18px; width: 1px; height: 24px; background: linear-gradient(var(--accent), transparent); transform-origin: top; animation: index_promptLine .3s ease-out both; }
+.index_prompt::after { content: ""; position: absolute; bottom: 0; left: 16px; width: 5px; height: 5px; background: var(--accent); border-radius: 50%; box-shadow: 0 0 8px 1px var(--accent-glow); animation: index_promptFade .3s .2s ease-out both; }
+/* 菱形按鍵：底（::before）+ 往外擴散的框（::after），F 本身不轉 */
+.index_prompt > ._key { position: relative; z-index: 0; display: flex; flex-shrink: 0; align-items: center; justify-content: center; width: 36px; height: 36px; color: var(--accent); font: 600 15px var(--font-base); animation: index_promptPop .35s cubic-bezier(.3, 1.6, .5, 1) both; }
+.index_prompt > ._key::before { content: ""; position: absolute; inset: 6px; z-index: -1; background: linear-gradient(135deg, rgba(60, 40, 20, .92), rgba(10, 8, 6, .92)); border: 1px solid var(--accent); box-shadow: 0 0 10px var(--accent-glow), inset 0 0 6px var(--accent-glow); rotate: 45deg; }
+.index_prompt > ._key::after { content: ""; position: absolute; inset: 6px; z-index: -1; border: 1px solid var(--accent); rotate: 45deg; animation: index_promptRing 1.8s ease-out infinite; }
+/* 文字：拉開字距，下方一條往右淡掉的細線 */
+.index_prompt > ._text { position: relative; padding: 2px 22px 5px 2px; letter-spacing: .2em; text-shadow: 0 0 10px var(--accent-glow); animation: index_promptText .35s .1s ease-out both; }
+.index_prompt > ._text::after { content: ""; position: absolute; right: 0; bottom: 0; left: -10px; height: 1px; background: linear-gradient(90deg, var(--accent), transparent); }
+/* 現在按了沒用（例如傳送中）：變灰、不擴散 */
+.index_prompt.is_disabled { --accent: #a3a3a3; --accent-glow: rgba(255, 255, 255, .15); color: rgba(255, 255, 255, .6); }
+.index_prompt.is_disabled > ._key::after { display: none; }
+@keyframes index_promptPop {
+  from { opacity: 0; scale: .3; rotate: -90deg; }
+}
+@keyframes index_promptRing {
+  from { opacity: .8; scale: 1; }
+  to { opacity: 0; scale: 1.7; }
+}
+@keyframes index_promptLine {
+  from { scale: 1 0; }
+}
+@keyframes index_promptFade {
+  from { opacity: 0; }
+}
+@keyframes index_promptText {
+  from { opacity: 0; translate: -8px 0; clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
 
 /* 畫面下方中間：除錯 (bug) 按鈕；小視窗打開在按鈕列上方、置中（[hidden] 時收起）；疊在 lil-gui（z-index 1001）上面 */
 .index_dock { position: fixed; bottom: 12px; left: 50%; z-index: 1002; display: flex; gap: 8px; translate: -50% 0; }
